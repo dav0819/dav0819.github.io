@@ -666,6 +666,18 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
   pointer-events:none;
 }
 .subject:hover{border-color:var(--line-2);transform:translateY(-2px);box-shadow:var(--shadow-lg)}
+/* ---------- drag & drop materie ---------- */
+.subject[draggable="true"]{cursor:grab}
+.subject.dragging{opacity:.4;transform:none;border-style:dashed;border-color:var(--accent);cursor:grabbing}
+.subject.drop-t,.subject.drop-b,.subject.drop-l,.subject.drop-r{border-color:var(--accent)}
+.subject.drop-t::after,.subject.drop-b::after,.subject.drop-l::after,.subject.drop-r::after{
+  content:"";position:absolute;background:var(--accent);border-radius:3px;
+  box-shadow:0 0 12px var(--glow-accent-strong);pointer-events:none;z-index:2;
+}
+.subject.drop-t::after{left:0;right:0;top:-10px;height:4px}
+.subject.drop-b::after{left:0;right:0;bottom:-10px;height:4px}
+.subject.drop-l::after{top:0;bottom:0;left:-10px;width:4px}
+.subject.drop-r::after{top:0;bottom:0;right:-10px;width:4px}
 @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 
 .subject-head{display:flex;align-items:center;gap:10px}
@@ -683,10 +695,6 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
   padding:5px 7px;border-radius:9px;line-height:1;transition:background .15s, color .15s;
 }
 .icon-btn:hover{background:rgba(239,68,68,.15);color:var(--bad)}
-.move{display:flex;align-items:center;gap:2px}
-.icon-btn.mv{font-size:13px;padding:6px 7px}
-.icon-btn.mv:hover{background:var(--accent-bg);color:var(--accent)}
-.icon-btn.mv:disabled{opacity:.25;cursor:default;pointer-events:none}
 
 .spark{height:46px}
 .spark svg{width:100%;height:100%;display:block}
@@ -808,7 +816,6 @@ footer{text-align:center;font-size:12px;color:var(--muted-2);padding:0 20px calc
   .quick button{padding:13px 0;font-size:15px;min-width:44px}
   .btn{padding:15px;font-size:15px}
   .icon-btn{padding:9px 11px;font-size:18px}
-  .icon-btn.mv{font-size:14px;padding:9px 9px}
 
   .add-subject input,
   .field input,
@@ -1449,7 +1456,7 @@ function renderSummary() {
   `;
 }
 
-function subjectCard(sub, idx, total, improve) {
+function subjectCard(sub, improve) {
   const grades = [...sub.grades].sort((a, b) => a.ts - b.ts);
   const avg = avgOf(grades);
   const cls = colorClass(avg);
@@ -1466,14 +1473,10 @@ function subjectCard(sub, idx, total, improve) {
   const goalBox = (improve && grades.length) ? goalHTML(sub) : '';
 
   return `
-  <div class="subject">
+  <div class="subject" draggable="true" data-id="${sub.id}">
     <div class="subject-head">
       <div class="subject-name">${esc(sub.name)}</div>
       <div class="avg-badge ${cls}" ${avg !== null ? `title="Media esatta: ${fmtG(avg)}"` : ''}>${avg === null ? '—' : gradeDisplay(avg)}</div>
-      <div class="move">
-        <button class="icon-btn mv" data-action="move-up" data-subject="${sub.id}" title="Sposta su" aria-label="Sposta su"${idx === 0 ? ' disabled' : ''}>▲</button>
-        <button class="icon-btn mv" data-action="move-down" data-subject="${sub.id}" title="Sposta giù" aria-label="Sposta giù"${idx === total - 1 ? ' disabled' : ''}>▼</button>
-      </div>
       <button class="icon-btn" data-action="del-subject" data-subject="${sub.id}" title="Elimina materia">✕</button>
     </div>
 
@@ -1507,8 +1510,7 @@ function renderSubjects() {
     return;
   }
   const improve = improveMode();
-  const total = state.subjects.length;
-  el.innerHTML = state.subjects.map((s, i) => subjectCard(s, i, total, improve)).join('');
+  el.innerHTML = state.subjects.map(s => subjectCard(s, improve)).join('');
 }
 
 function updatePlannerOut(subId) {
@@ -1545,20 +1547,6 @@ function deleteSubject(id) {
   delete state.planner[id];
   delete state.targets[id];
   render();
-}
-
-function moveSubject(id, dir) {
-  const i = state.subjects.findIndex(s => s.id === id);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= state.subjects.length) return;
-  const [s] = state.subjects.splice(i, 1);
-  state.subjects.splice(j, 0, s);
-  render();
-  // riporta il focus sul pulsante usato (o sull'altro se ora è disabilitato)
-  const pick = a => document.querySelector(`[data-action="${a}"][data-subject="${id}"]`);
-  const first = pick(dir < 0 ? 'move-up' : 'move-down');
-  const btn = (first && !first.disabled) ? first : pick(dir < 0 ? 'move-down' : 'move-up');
-  if (btn) btn.focus({ preventScroll: true });
 }
 
 function deleteGrade(subjectId, gradeId) {
@@ -1623,6 +1611,80 @@ function saveGrade() {
   render();
 }
 
+/* ================= DRAG & DROP MATERIE (HTML5 nativo, mouse) ================= */
+const dnd = { id: null, overId: null, after: false };
+const DROP_CLS = ['drop-t', 'drop-b', 'drop-l', 'drop-r'];
+const allCards = () => document.querySelectorAll('#subjects .subject');
+function clearDropMarks() { allCards().forEach(c => c.classList.remove(...DROP_CLS)); }
+function resetDnd() {
+  allCards().forEach(c => { c.classList.remove('dragging', ...DROP_CLS); c.draggable = true; });
+  dnd.id = null; dnd.overId = null; dnd.after = false;
+}
+(function initDnd() {
+  const box = $('#subjects');
+  const cardOf = t => (t instanceof Element ? t.closest('.subject') : null);
+
+  // Il trascinamento parte solo dalle aree "libere": su bottoni, input, select e
+  // label il drag è disattivato, così click, chip e campi del planner funzionano.
+  box.addEventListener('mousedown', e => {
+    const card = cardOf(e.target);
+    if (card) card.draggable = !e.target.closest('input, select, textarea, button, label, a');
+  });
+  document.addEventListener('mouseup', () => {
+    if (dnd.id === null) allCards().forEach(c => { c.draggable = true; });
+  });
+
+  box.addEventListener('dragstart', e => {
+    const card = cardOf(e.target);
+    if (!card || e.target !== card) return;
+    dnd.id = card.dataset.id;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', dnd.id); } catch (err) {}
+    setTimeout(() => card.classList.add('dragging'), 0);
+  });
+
+  box.addEventListener('dragover', e => {
+    if (dnd.id === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const card = cardOf(e.target);
+    if (!card) return;
+    if (card.dataset.id === dnd.id) { clearDropMarks(); dnd.overId = null; return; }
+    const r = card.getBoundingClientRect();
+    const multi = r.width < box.clientWidth * 0.75;       // griglia a più colonne
+    const after = multi ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+    if (dnd.overId === card.dataset.id && dnd.after === after) return;
+    clearDropMarks();
+    dnd.overId = card.dataset.id;
+    dnd.after = after;
+    card.classList.add(multi ? (after ? 'drop-r' : 'drop-l') : (after ? 'drop-b' : 'drop-t'));
+  });
+
+  box.addEventListener('dragleave', e => {
+    if (dnd.id !== null && !box.contains(e.relatedTarget)) { clearDropMarks(); dnd.overId = null; }
+  });
+
+  box.addEventListener('drop', e => {
+    if (dnd.id === null) return;
+    e.preventDefault();
+    const from = dnd.id, over = dnd.overId, after = dnd.after;
+    resetDnd();
+    if (!over || over === from) return;
+    const list = state.subjects.slice();
+    const i = list.findIndex(s => s.id === from);
+    if (i < 0) return;
+    const [moved] = list.splice(i, 1);
+    const j = list.findIndex(s => s.id === over);
+    if (j < 0) return;
+    list.splice(after ? j + 1 : j, 0, moved);
+    if (list.every((s, k) => s === state.subjects[k])) return;
+    state.subjects = list;
+    render();                       // → saveState() → localStorage + pushCloud()
+  });
+
+  box.addEventListener('dragend', resetDnd);
+})();
+
 /* ================= EVENTS ================= */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]');
@@ -1631,8 +1693,6 @@ document.addEventListener('click', e => {
     if (a === 'del-subject') return deleteSubject(el.dataset.subject);
     if (a === 'add-grade') return openModal(el.dataset.subject);
     if (a === 'del-grade') return deleteGrade(el.dataset.subject, el.dataset.grade);
-    if (a === 'move-up') return moveSubject(el.dataset.subject, -1);
-    if (a === 'move-down') return moveSubject(el.dataset.subject, 1);
   }
   if (e.target.classList.contains('modal')) closeModal();
 });
