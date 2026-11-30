@@ -586,6 +586,7 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
 .stat:hover{border-color:var(--line-2)}
 .stat .k{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.09em;font-weight:700}
 .stat .v{font-size:19px;font-weight:800;margin-top:4px;letter-spacing:-.025em;color:var(--text)}
+.stat.wide{grid-column:1 / -1}
 .stat.main{
   grid-column:1 / -1;
   background:
@@ -682,6 +683,10 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
   padding:5px 7px;border-radius:9px;line-height:1;transition:background .15s, color .15s;
 }
 .icon-btn:hover{background:rgba(239,68,68,.15);color:var(--bad)}
+.move{display:flex;align-items:center;gap:2px}
+.icon-btn.mv{font-size:13px;padding:6px 7px}
+.icon-btn.mv:hover{background:var(--accent-bg);color:var(--accent)}
+.icon-btn.mv:disabled{opacity:.25;cursor:default;pointer-events:none}
 
 .spark{height:46px}
 .spark svg{width:100%;height:100%;display:block}
@@ -704,6 +709,26 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
   background:transparent;color:var(--accent);border:1.5px dashed var(--chip-border);font-weight:700;
 }
 .chip.add:hover{background:var(--accent-bg);color:var(--accent-3);border-color:var(--accent);border-style:solid}
+
+/* ---------- obiettivo (Da migliorare) ---------- */
+.goal{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+.goal-lbl{display:flex;align-items:center;gap:8px;font-weight:700}
+.goal-sel{
+  appearance:none;-webkit-appearance:none;padding:6px 28px 6px 11px;border:1px solid var(--line-2);
+  border-radius:10px;background-color:var(--input-bg);color:var(--text);font-weight:800;font-size:13px;
+  font-family:inherit;outline:none;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:calc(100% - 15px) 55%,calc(100% - 10px) 55%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+  transition:border-color .15s, box-shadow .15s, background-color .35s;
+}
+.goal-sel:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
+.goal-sel option{background:var(--card);color:var(--text)}
+.goal-text{font-size:12.5px;font-weight:700;margin-top:7px;line-height:1.45}
+.goal-text b{font-weight:800}
+.goal-text.good{color:var(--good)}
+.goal-text.warn{color:var(--warn)}
+.goal-text.bad{color:var(--bad)}
+.goal-text.muted{color:var(--muted)}
 
 .planner{
   display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);
@@ -783,11 +808,13 @@ footer{text-align:center;font-size:12px;color:var(--muted-2);padding:0 20px calc
   .quick button{padding:13px 0;font-size:15px;min-width:44px}
   .btn{padding:15px;font-size:15px}
   .icon-btn{padding:9px 11px;font-size:18px}
+  .icon-btn.mv{font-size:14px;padding:9px 9px}
 
   .add-subject input,
   .field input,
   .planner input,
-  .settings input[type=number]{ font-size:16px; }
+  .settings input[type=number],
+  .goal-sel{ font-size:16px; }
   .planner input{ width:58px; }
 
   .modal{padding:0; align-items:flex-end}
@@ -960,12 +987,25 @@ $('#selAccent').addEventListener('change', e => {
 });
 
 /* ================= STATE ================= */
-const emptyState = () => ({ subjects: [], sufficiency: 6, weighted: false, planner: {}, updatedAt: 0 });
+// targets: { [subjectId]: voto obiettivo } — usato nella modalità "Da migliorare".
+// L'ordine manuale delle materie è l'ordine stesso dell'array state.subjects.
+const emptyState = () => ({ subjects: [], sufficiency: 6, weighted: false, planner: {}, targets: {}, updatedAt: 0 });
+const cleanTargets = t => {
+  const out = {};
+  if (t && typeof t === 'object' && !Array.isArray(t)) {
+    Object.keys(t).forEach(k => {
+      const v = Number(t[k]);
+      if (Number.isFinite(v) && v >= 1 && v <= 10) out[k] = v;
+    });
+  }
+  return out;
+};
 const cleanState = (s, ts) => ({
   subjects: Array.isArray(s.subjects) ? s.subjects : [],
   sufficiency: typeof s.sufficiency === 'number' ? s.sufficiency : 6,
   weighted: !!s.weighted,
   planner: s.planner || {},
+  targets: cleanTargets(s.targets),
   updatedAt: ts
 });
 function loadState(storageKey = KEY) {
@@ -1217,6 +1257,71 @@ function plannerResult(sub, missing) {
   return { txt: gradeDisplay(need), cls, exact: need };
 }
 
+/* ---------- Modalità "Da migliorare" ---------- */
+// true se esiste almeno una materia con voti e nessuna è sotto la sufficienza
+function improveMode() {
+  const withGrades = state.subjects.filter(s => s.grades.length);
+  return withGrades.length > 0 && withGrades.every(s => avgOf(s.grades) >= state.sufficiency);
+}
+
+// Quali voti servono per portare la media di una materia al voto obiettivo
+// (coerente con avgOf: tiene conto della media ponderata, i nuovi voti hanno peso 1)
+function goalInfo(sub, target) {
+  const grades = sub.grades;
+  if (!grades.length || target === null || target === undefined) return null;
+  let S = 0, W = 0;
+  grades.forEach(g => { const w = state.weighted ? (g.weight || 1) : 1; S += g.value * w; W += w; });
+  const avg = S / W;
+  if (avg >= target) return { done: true, avg, gap: 0, options: [], minK: null };
+  const options = [];
+  for (let k = 1; k <= 4; k++) {
+    const need = (target * (W + k) - S) / k;
+    const needQ = Math.ceil(need * 4 - 1e-9) / 4;   // arrotondato per eccesso al quarto
+    if (needQ <= 10) options.push({ k, need: Math.max(1, needQ) });
+  }
+  let minK = null;
+  if (!options.length && target < 10) minK = Math.ceil((target * W - S) / (10 - target) - 1e-9);
+  return { done: false, avg, gap: target - avg, options, minK };
+}
+
+function goalText(info) {
+  if (info.done) return { cls: 'good', txt: '✓ Obiettivo già raggiunto' };
+  const gap = '+' + fmt(info.gap) + ' di media';
+  let how;
+  if (info.options.length) {
+    how = info.options.map(o => `${o.k} ${o.k === 1 ? 'voto' : 'voti'} da <b>${gradeDisplay(o.need)}</b>`).join(' · ');
+  } else if (info.minK) {
+    how = `almeno <b>${info.minK}</b> voti da <b>10</b>`;
+  } else {
+    how = 'non raggiungibile';
+  }
+  const cls = !info.options.length ? 'bad' : (info.options[0].k === 1 && info.options[0].need <= 9 ? 'good' : 'warn');
+  return { cls, txt: `${gap} · serve: ${how}` };
+}
+
+function targetSelect(id) {
+  const cur = state.targets[id];
+  const vals = [];
+  for (let v = 7; v <= 10; v += 0.25) vals.push(v);
+  if (cur !== undefined && !vals.includes(cur)) { vals.push(cur); vals.sort((a, b) => a - b); }
+  return `<label class="goal-lbl">Obiettivo
+    <select class="goal-sel" data-target="${id}" aria-label="Voto obiettivo">
+      <option value=""${cur === undefined ? ' selected' : ''}>scegli…</option>
+      ${vals.map(v => `<option value="${v}"${v === cur ? ' selected' : ''}>${gradeDisplay(v)}${Number.isInteger(v) ? '' : ' (' + fmtG(v) + ')'}</option>`).join('')}
+    </select>
+  </label>`;
+}
+
+function goalHTML(sub) {
+  const t = state.targets[sub.id];
+  const info = t !== undefined ? goalInfo(sub, t) : null;
+  const g = info ? goalText(info) : null;
+  return `<div class="goal-box">
+    <div class="goal">${targetSelect(sub.id)}</div>
+    <div class="goal-text ${g ? g.cls : 'muted'}">${g ? g.txt : 'Scegli un voto a cui puntare'}</div>
+  </div>`;
+}
+
 /* ================= SVG (theme-aware via CSS vars) ================= */
 function sparkline(grades) {
   if (grades.length < 2) return '';
@@ -1289,9 +1394,28 @@ function renderSummary() {
   let best = null, worst = null;
   withGrades.forEach(s => {
     const a = avgOf(s.grades);
-    if (!best || a > best.a) best = { name: s.name, a };
-    if (!worst || a < worst.a) worst = { name: s.name, a };
+    if (!best || a > best.a) best = { id: s.id, name: s.name, a };
+    if (!worst || a < worst.a) worst = { id: s.id, name: s.name, a };
   });
+
+  // Nessuna insufficienza → "Da migliorare" con obiettivo; altrimenti "Da recuperare"
+  const improve = !!worst && improveMode();
+  let weakBox;
+  if (improve) {
+    const wsub = state.subjects.find(s => s.id === worst.id);
+    weakBox = `
+      <div class="stat wide">
+        <div class="k">Da migliorare</div>
+        <div class="v" style="font-size:14px" title="Media esatta: ${fmtG(worst.a)}">${esc(worst.name)} · ${gradeDisplay(worst.a)}</div>
+        <div style="margin-top:10px">${goalHTML(wsub)}</div>
+      </div>`;
+  } else {
+    weakBox = `
+      <div class="stat">
+        <div class="k">Da recuperare</div>
+        <div class="v" style="font-size:14px" ${worst ? `title="Media esatta: ${fmtG(worst.a)}"` : ''}>${worst ? esc(worst.name) + ' · ' + gradeDisplay(worst.a) : '—'}</div>
+      </div>`;
+  }
 
   $('#summary').innerHTML = `
     <div class="stats">
@@ -1306,10 +1430,7 @@ function renderSummary() {
         <div class="k">Migliore</div>
         <div class="v" style="font-size:14px" ${best ? `title="Media esatta: ${fmtG(best.a)}"` : ''}>${best ? esc(best.name) + ' · ' + gradeDisplay(best.a) : '—'}</div>
       </div>
-      <div class="stat">
-        <div class="k">Da recuperare</div>
-        <div class="v" style="font-size:14px" ${worst ? `title="Media esatta: ${fmtG(worst.a)}"` : ''}>${worst ? esc(worst.name) + ' · ' + gradeDisplay(worst.a) : '—'}</div>
-      </div>
+      ${weakBox}
     </div>
     <div class="chart-side">
       <div class="chart-title">Andamento media generale</div>
@@ -1328,7 +1449,7 @@ function renderSummary() {
   `;
 }
 
-function subjectCard(sub) {
+function subjectCard(sub, idx, total, improve) {
   const grades = [...sub.grades].sort((a, b) => a.ts - b.ts);
   const avg = avgOf(grades);
   const cls = colorClass(avg);
@@ -1342,11 +1463,17 @@ function subjectCard(sub) {
       ${gradeDisplay(g.value)}${(g.weight && g.weight !== 1) ? `<span class="w">×${fmtG(g.weight)}</span>` : ''}
     </button>`).join('');
 
+  const goalBox = (improve && grades.length) ? goalHTML(sub) : '';
+
   return `
   <div class="subject">
     <div class="subject-head">
       <div class="subject-name">${esc(sub.name)}</div>
       <div class="avg-badge ${cls}" ${avg !== null ? `title="Media esatta: ${fmtG(avg)}"` : ''}>${avg === null ? '—' : gradeDisplay(avg)}</div>
+      <div class="move">
+        <button class="icon-btn mv" data-action="move-up" data-subject="${sub.id}" title="Sposta su" aria-label="Sposta su"${idx === 0 ? ' disabled' : ''}>▲</button>
+        <button class="icon-btn mv" data-action="move-down" data-subject="${sub.id}" title="Sposta giù" aria-label="Sposta giù"${idx === total - 1 ? ' disabled' : ''}>▼</button>
+      </div>
       <button class="icon-btn" data-action="del-subject" data-subject="${sub.id}" title="Elimina materia">✕</button>
     </div>
 
@@ -1356,6 +1483,8 @@ function subjectCard(sub) {
       ${chips}
       <button class="chip add" data-action="add-grade" data-subject="${sub.id}">+ voto</button>
     </div>
+
+    ${goalBox}
 
     <div class="planner" title="Calcolo basato sulla media semplice dei voti attuali">
       <span>Sufficienza con</span>
@@ -1377,7 +1506,9 @@ function renderSubjects() {
       </div>`;
     return;
   }
-  el.innerHTML = state.subjects.map(subjectCard).join('');
+  const improve = improveMode();
+  const total = state.subjects.length;
+  el.innerHTML = state.subjects.map((s, i) => subjectCard(s, i, total, improve)).join('');
 }
 
 function updatePlannerOut(subId) {
@@ -1412,7 +1543,22 @@ function deleteSubject(id) {
   if (!confirm(`Eliminare la materia "${sub.name}" e tutti i suoi voti?`)) return;
   state.subjects = state.subjects.filter(s => s.id !== id);
   delete state.planner[id];
+  delete state.targets[id];
   render();
+}
+
+function moveSubject(id, dir) {
+  const i = state.subjects.findIndex(s => s.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= state.subjects.length) return;
+  const [s] = state.subjects.splice(i, 1);
+  state.subjects.splice(j, 0, s);
+  render();
+  // riporta il focus sul pulsante usato (o sull'altro se ora è disabilitato)
+  const pick = a => document.querySelector(`[data-action="${a}"][data-subject="${id}"]`);
+  const first = pick(dir < 0 ? 'move-up' : 'move-down');
+  const btn = (first && !first.disabled) ? first : pick(dir < 0 ? 'move-down' : 'move-up');
+  if (btn) btn.focus({ preventScroll: true });
 }
 
 function deleteGrade(subjectId, gradeId) {
@@ -1485,6 +1631,8 @@ document.addEventListener('click', e => {
     if (a === 'del-subject') return deleteSubject(el.dataset.subject);
     if (a === 'add-grade') return openModal(el.dataset.subject);
     if (a === 'del-grade') return deleteGrade(el.dataset.subject, el.dataset.grade);
+    if (a === 'move-up') return moveSubject(el.dataset.subject, -1);
+    if (a === 'move-down') return moveSubject(el.dataset.subject, 1);
   }
   if (e.target.classList.contains('modal')) closeModal();
 });
@@ -1515,6 +1663,13 @@ document.addEventListener('change', e => {
   }
   if (e.target.id === 'weightedChk') {
     state.weighted = e.target.checked;
+    render();
+  }
+  if (e.target.matches('[data-target]')) {
+    const id = e.target.dataset.target;
+    const v = parseFloat(e.target.value);
+    if (Number.isNaN(v)) delete state.targets[id];
+    else state.targets[id] = v;
     render();
   }
 });
