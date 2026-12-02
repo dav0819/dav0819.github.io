@@ -587,6 +587,9 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
 .stat .k{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.09em;font-weight:700}
 .stat .v{font-size:19px;font-weight:800;margin-top:4px;letter-spacing:-.025em;color:var(--text)}
 .stat.wide{grid-column:1 / -1}
+.stat.ok{border-color:rgba(52,211,153,.35);background:linear-gradient(180deg,var(--good-bg),var(--card-2))}
+.stat.ok .k{color:var(--good)}
+.stat.ok .v{color:var(--good)}
 .stat.main{
   grid-column:1 / -1;
   background:
@@ -666,6 +669,14 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
   pointer-events:none;
 }
 .subject:hover{border-color:var(--line-2);transform:translateY(-2px);box-shadow:var(--shadow-lg)}
+/* ---------- tab quadrimestri ---------- */
+.tabs{display:flex;gap:6px;padding:5px;margin-bottom:14px;background:linear-gradient(180deg,var(--card),var(--card-2));border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.tab{flex:1;padding:10px 8px;border:none;border-radius:12px;background:transparent;color:var(--muted);font-weight:800;font-size:13.5px;font-family:inherit;letter-spacing:-.01em;cursor:pointer;transition:background .15s,color .15s,box-shadow .15s}
+.tab:hover{background:var(--accent-bg);color:var(--text)}
+.tab.active{background:linear-gradient(135deg,var(--btn-grad-from),var(--btn-grad-to));color:#fff;box-shadow:0 6px 18px -8px var(--glow-accent-max)}
+.btn.danger{background:var(--bad-bg);color:var(--bad)}
+.btn.danger:hover{filter:brightness(1.2)}
+
 /* ---------- drag & drop materie ---------- */
 .subject[draggable="true"]{cursor:grab}
 .subject.dragging{opacity:.4;transform:none;border-style:dashed;border-color:var(--accent);cursor:grabbing}
@@ -816,6 +827,7 @@ footer{text-align:center;font-size:12px;color:var(--muted-2);padding:0 20px calc
   .quick button{padding:13px 0;font-size:15px;min-width:44px}
   .btn{padding:15px;font-size:15px}
   .icon-btn{padding:9px 11px;font-size:18px}
+  .tab{font-size:12.5px;padding:11px 4px}
 
   .add-subject input,
   .field input,
@@ -866,6 +878,12 @@ footer{text-align:center;font-size:12px;color:var(--muted-2);padding:0 20px calc
 </header>
 
 <main class="wrap">
+
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Quadrimestre">
+    <button class="tab" type="button" role="tab" data-view="q1">1° Quadrimestre</button>
+    <button class="tab" type="button" role="tab" data-view="q2">2° Quadrimestre</button>
+    <button class="tab" type="button" role="tab" data-view="tot">Totale</button>
+  </nav>
 
   <section class="card summary" id="summary"></section>
 
@@ -919,11 +937,20 @@ footer{text-align:center;font-size:12px;color:var(--muted-2);padding:0 20px calc
     </div>
 
     <div class="field">
+      <label>Quadrimestre</label>
+      <div class="quick" id="termRow">
+        <button type="button" data-t="1">1° quadrimestre</button>
+        <button type="button" data-t="2">2° quadrimestre</button>
+      </div>
+    </div>
+
+    <div class="field">
       <label>Peso (1 = normale)</label>
       <input type="number" id="gWeight" value="1" min="0.5" step="0.5" inputmode="decimal">
     </div>
 
     <div class="modal-actions">
+      <button class="btn danger" id="mDelete" type="button" hidden>Elimina</button>
       <button class="btn ghost" id="mCancel">Annulla</button>
       <button class="btn primary" id="mSave">Salva voto</button>
     </div>
@@ -1007,8 +1034,23 @@ const cleanTargets = t => {
   }
   return out;
 };
+// Quadrimestre di un voto: 1 (set–gen) oppure 2 (feb–ago). I voti già salvati senza
+// campo `term` ricevono il quadrimestre in base alla data (modificabile dal voto).
+const termFromDate = (date, ts) => {
+  let m = parseInt(String(date || '').slice(5, 7), 10);
+  if (!(m >= 1 && m <= 12)) {
+    const d = new Date(Number(ts));
+    m = Number.isNaN(d.getTime()) ? new Date().getMonth() + 1 : d.getMonth() + 1;
+  }
+  return (m >= 9 || m === 1) ? 1 : 2;
+};
+const cleanGrade = g => {
+  const t = Number(g && g.term);
+  return { ...g, term: (t === 1 || t === 2) ? t : termFromDate(g && g.date, g && g.ts) };
+};
+const cleanSubject = sub => ({ ...sub, grades: Array.isArray(sub && sub.grades) ? sub.grades.map(cleanGrade) : [] });
 const cleanState = (s, ts) => ({
-  subjects: Array.isArray(s.subjects) ? s.subjects : [],
+  subjects: Array.isArray(s.subjects) ? s.subjects.map(cleanSubject) : [],
   sufficiency: typeof s.sufficiency === 'number' ? s.sufficiency : 6,
   weighted: !!s.weighted,
   planner: s.planner || {},
@@ -1035,6 +1077,17 @@ let authStateReady = false;
 // Attendi il primo controllo Firebase prima di mostrare dati locali: evita
 // che i dati ospite appaiano per un istante a chi è già autenticato.
 let state = emptyState();
+
+// Vista corrente: 'q1' | 'q2' | 'tot'. È una preferenza del dispositivo (non entra in state/Firestore).
+const VIEW_KEY = 'voti-view';
+const VIEWS = { q1: '1° quadrimestre', q2: '2° quadrimestre', tot: 'Totale' };
+let view = 'tot';
+const NA = () => view === 'tot' ? '—' : 'N/D';
+// Materie con i soli voti della vista corrente (le medie si calcolano su queste)
+function viewSubjects() {
+  const t = view === 'q1' ? 1 : view === 'q2' ? 2 : 0;
+  return state.subjects.map(s => t ? { ...s, grades: s.grades.filter(g => g.term === t) } : s);
+}
 
 /* ================= SYNC (Firebase: accesso Google + Firestore) ================= */
 const FB_CFG = {
@@ -1235,7 +1288,7 @@ function avgOf(grades) {
   return grades.reduce((a, g) => a + g.value, 0) / grades.length;
 }
 const allGrades = () =>
-  state.subjects
+  viewSubjects()
     .flatMap(s => s.grades.map(g => ({ ...g, subjectId: s.id, subjectName: s.name })))
     .sort((a, b) => a.ts - b.ts);
 
@@ -1267,7 +1320,7 @@ function plannerResult(sub, missing) {
 /* ---------- Modalità "Da migliorare" ---------- */
 // true se esiste almeno una materia con voti e nessuna è sotto la sufficienza
 function improveMode() {
-  const withGrades = state.subjects.filter(s => s.grades.length);
+  const withGrades = viewSubjects().filter(s => s.grades.length);
   return withGrades.length > 0 && withGrades.every(s => avgOf(s.grades) >= state.sufficiency);
 }
 
@@ -1396,7 +1449,7 @@ function trendSVG() {
 function renderSummary() {
   const grades = allGrades();
   const overall = avgOf(grades);
-  const withGrades = state.subjects.filter(s => s.grades.length);
+  const withGrades = viewSubjects().filter(s => s.grades.length);
 
   let best = null, worst = null;
   withGrades.forEach(s => {
@@ -1405,33 +1458,36 @@ function renderSummary() {
     if (!worst || a < worst.a) worst = { id: s.id, name: s.name, a };
   });
 
-  // Nessuna insufficienza → "Da migliorare" con obiettivo; altrimenti "Da recuperare"
-  const improve = !!worst && improveMode();
+  // Riquadro: "Da recuperare" solo con almeno una media strettamente < sufficienza
   let weakBox;
-  if (improve) {
-    const wsub = state.subjects.find(s => s.id === worst.id);
+  if (worst && worst.a < state.sufficiency) {
     weakBox = `
-      <div class="stat wide">
-        <div class="k">Da migliorare</div>
+      <div class="stat">
+        <div class="k">Da recuperare</div>
         <div class="v" style="font-size:14px" title="Media esatta: ${fmtG(worst.a)}">${esc(worst.name)} · ${gradeDisplay(worst.a)}</div>
-        <div style="margin-top:10px">${goalHTML(wsub)}</div>
+      </div>`;
+  } else if (worst) {
+    weakBox = `
+      <div class="stat ok">
+        <div class="k">Insufficienze</div>
+        <div class="v" style="font-size:14px">✓ Nessuna insufficienza</div>
       </div>`;
   } else {
     weakBox = `
       <div class="stat">
-        <div class="k">Da recuperare</div>
-        <div class="v" style="font-size:14px" ${worst ? `title="Media esatta: ${fmtG(worst.a)}"` : ''}>${worst ? esc(worst.name) + ' · ' + gradeDisplay(worst.a) : '—'}</div>
+        <div class="k">Insufficienze</div>
+        <div class="v" style="font-size:14px">—</div>
       </div>`;
   }
 
   $('#summary').innerHTML = `
     <div class="stats">
       <div class="stat main">
-        <div class="k">Media generale${state.weighted ? ' (ponderata)' : ''}</div>
-        <div class="v ${colorClass(overall)}">${overall === null ? '—' : gradeDisplay(overall)}</div>
+        <div class="k">${view === 'tot' ? 'Media generale' : 'Media ' + VIEWS[view]}${state.weighted ? ' (ponderata)' : ''}</div>
+        <div class="v ${colorClass(overall)}">${overall === null ? NA() : gradeDisplay(overall)}</div>
         ${overall !== null && !Number.isInteger(overall) ? `<div class="exact">esatto: ${fmtG(overall)}</div>` : ''}
       </div>
-      <div class="stat"><div class="k">Voti totali</div><div class="v">${grades.length}</div></div>
+      <div class="stat"><div class="k">${view === 'tot' ? 'Voti totali' : 'Voti'}</div><div class="v">${grades.length}</div></div>
       <div class="stat"><div class="k">Materie</div><div class="v">${state.subjects.length}</div></div>
       <div class="stat">
         <div class="k">Migliore</div>
@@ -1440,7 +1496,7 @@ function renderSummary() {
       ${weakBox}
     </div>
     <div class="chart-side">
-      <div class="chart-title">Andamento media generale</div>
+      <div class="chart-title">${view === 'tot' ? 'Andamento media generale' : 'Andamento ' + VIEWS[view]}</div>
       ${trendSVG()}
     </div>
     <div class="settings">
@@ -1465,9 +1521,9 @@ function subjectCard(sub, improve) {
 
   const chips = grades.map(g => `
     <button class="chip ${colorClass(g.value)}"
-            data-action="del-grade" data-subject="${sub.id}" data-grade="${g.id}"
-            title="${esc(gradeDisplay(g.value) + ' (' + fmtG(g.value) + ')' + (g.note ? ' · ' + g.note : ''))} — clicca per eliminare">
-      ${gradeDisplay(g.value)}${(g.weight && g.weight !== 1) ? `<span class="w">×${fmtG(g.weight)}</span>` : ''}
+            data-action="edit-grade" data-subject="${sub.id}" data-grade="${g.id}"
+            title="${esc(gradeDisplay(g.value) + ' (' + fmtG(g.value) + ')' + (g.note ? ' · ' + g.note : '') + ' · ' + g.term + '° quadrimestre')} — clicca per modificare">
+      ${gradeDisplay(g.value)}${(g.weight && g.weight !== 1) ? `<span class="w">×${fmtG(g.weight)}</span>` : ''}${view === 'tot' ? `<span class="w">Q${g.term}</span>` : ''}
     </button>`).join('');
 
   const goalBox = (improve && grades.length) ? goalHTML(sub) : '';
@@ -1476,7 +1532,7 @@ function subjectCard(sub, improve) {
   <div class="subject" draggable="true" data-id="${sub.id}">
     <div class="subject-head">
       <div class="subject-name">${esc(sub.name)}</div>
-      <div class="avg-badge ${cls}" ${avg !== null ? `title="Media esatta: ${fmtG(avg)}"` : ''}>${avg === null ? '—' : gradeDisplay(avg)}</div>
+      <div class="avg-badge ${cls}" ${avg !== null ? `title="Media esatta: ${fmtG(avg)}"` : ''}>${avg === null ? NA() : gradeDisplay(avg)}</div>
       <button class="icon-btn" data-action="del-subject" data-subject="${sub.id}" title="Elimina materia">✕</button>
     </div>
 
@@ -1510,11 +1566,11 @@ function renderSubjects() {
     return;
   }
   const improve = improveMode();
-  el.innerHTML = state.subjects.map(s => subjectCard(s, improve)).join('');
+  el.innerHTML = viewSubjects().map(s => subjectCard(s, improve)).join('');
 }
 
 function updatePlannerOut(subId) {
-  const sub = state.subjects.find(s => s.id === subId);
+  const sub = viewSubjects().find(s => s.id === subId);
   const out = document.querySelector('[data-out="' + subId + '"]');
   if (!sub || !out) return;
   const missing = state.planner[subId] ?? 0;
@@ -1560,18 +1616,30 @@ function deleteGrade(subjectId, gradeId) {
 }
 
 /* ================= MODAL ================= */
-let modalCtx = { subjectId: null };
+let modalCtx = { subjectId: null, gradeId: null, term: null };
 
-function openModal(subjectId) {
+function setModalTerm(t) {
+  modalCtx.term = t;
+  document.querySelectorAll('#termRow button').forEach(b => b.classList.toggle('sel', Number(b.dataset.t) === t));
+}
+
+// Senza gradeId aggiunge un voto, con gradeId modifica quello esistente
+function openModal(subjectId, gradeId) {
   const sub = state.subjects.find(s => s.id === subjectId);
   if (!sub) return;
+  const g = gradeId ? sub.grades.find(x => x.id === gradeId) : null;
+  if (gradeId && !g) return;
   modalCtx.subjectId = subjectId;
-  $('#modalTitle').textContent = 'Aggiungi voto · ' + sub.name;
-  $('#gValue').value = '';
-  $('#gNote').value = '';
-  $('#gWeight').value = 1;
-  $('#gDate').value = todayStr();
-  document.querySelectorAll('#quickRow button').forEach(b => b.classList.remove('sel'));
+  modalCtx.gradeId = g ? g.id : null;
+  $('#modalTitle').textContent = (g ? 'Modifica voto · ' : 'Aggiungi voto · ') + sub.name;
+  $('#gValue').value = g ? g.value : '';
+  $('#gNote').value = g ? (g.note || '') : '';
+  $('#gWeight').value = g ? (g.weight || 1) : 1;
+  $('#gDate').value = g ? (g.date || todayStr()) : todayStr();
+  document.querySelectorAll('#quickRow button').forEach(b =>
+    b.classList.toggle('sel', !!g && parseFloat(b.dataset.v) === g.value));
+  setModalTerm(g ? g.term : (view === 'q1' ? 1 : view === 'q2' ? 2 : termFromDate(todayStr())));
+  $('#mDelete').hidden = !g;
   $('#modal').classList.remove('hidden');
   setTimeout(() => $('#gValue').focus(), 50);
 }
@@ -1579,6 +1647,8 @@ function openModal(subjectId) {
 function closeModal() {
   $('#modal').classList.add('hidden');
   modalCtx.subjectId = null;
+  modalCtx.gradeId = null;
+  modalCtx.term = null;
 }
 
 function saveGrade() {
@@ -1591,6 +1661,7 @@ function saveGrade() {
     $('#gValue').focus();
     return;
   }
+  if (modalCtx.term !== 1 && modalCtx.term !== 2) { alert('Scegli il quadrimestre.'); return; }
   let weight = parseFloat($('#gWeight').value);
   if (Number.isNaN(weight) || weight <= 0) weight = 1;
 
@@ -1598,14 +1669,10 @@ function saveGrade() {
   const d = new Date(dateStr + 'T12:00:00');
   const ts = Number.isNaN(d.getTime()) ? Date.now() : d.getTime();
 
-  sub.grades.push({
-    id: uid(),
-    value,
-    weight,
-    note: $('#gNote').value.trim(),
-    date: dateStr,
-    ts
-  });
+  const data = { value, weight, note: $('#gNote').value.trim(), date: dateStr, ts, term: modalCtx.term };
+  const existing = modalCtx.gradeId ? sub.grades.find(x => x.id === modalCtx.gradeId) : null;
+  if (existing) Object.assign(existing, data);
+  else sub.grades.push({ id: uid(), ...data });
 
   closeModal();
   render();
@@ -1685,6 +1752,44 @@ function resetDnd() {
   box.addEventListener('dragend', resetDnd);
 })();
 
+/* ================= TAB QUADRIMESTRI ================= */
+function renderTabs() {
+  document.querySelectorAll('#tabs .tab').forEach(b => {
+    const on = b.dataset.view === view;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+function setView(v) {
+  if (!VIEWS[v] || v === view) return;
+  view = v;
+  try { localStorage.setItem(VIEW_KEY, v); } catch (e) {}
+  renderTabs();
+  // solo ridisegno: cambiare vista non modifica i dati, quindi niente salvataggio/sync
+  applyingRemote = true;
+  try { render(); } finally { applyingRemote = false; }
+}
+function initView() {
+  let v = null;
+  try { v = localStorage.getItem(VIEW_KEY); } catch (e) {}
+  view = VIEWS[v] ? v : 'tot';
+  renderTabs();
+}
+$('#tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-view]');
+  if (b) setView(b.dataset.view);
+});
+$('#termRow').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) setModalTerm(Number(b.dataset.t));
+});
+$('#mDelete').addEventListener('click', () => {
+  const { subjectId, gradeId } = modalCtx;
+  deleteGrade(subjectId, gradeId);
+  const sub = state.subjects.find(s => s.id === subjectId);
+  if (!sub || !sub.grades.some(g => g.id === gradeId)) closeModal();
+});
+
 /* ================= EVENTS ================= */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]');
@@ -1692,7 +1797,7 @@ document.addEventListener('click', e => {
     const a = el.dataset.action;
     if (a === 'del-subject') return deleteSubject(el.dataset.subject);
     if (a === 'add-grade') return openModal(el.dataset.subject);
-    if (a === 'del-grade') return deleteGrade(el.dataset.subject, el.dataset.grade);
+    if (a === 'edit-grade') return openModal(el.dataset.subject, el.dataset.grade);
   }
   if (e.target.classList.contains('modal')) closeModal();
 });
@@ -1818,6 +1923,7 @@ $('#btnDeleteAcc').addEventListener('click', async () => {
 
 /* ================= START ================= */
 initTheme();
+initView();
 applyingRemote = true; render(); applyingRemote = false;
 initCloud();
 initPrivacy();
