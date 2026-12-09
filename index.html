@@ -609,6 +609,7 @@ main{margin-top:-60px; padding-bottom:calc(70px + env(safe-area-inset-bottom))}
 .stat.main .v.bad{background:linear-gradient(135deg,#f87171,#fca5a5);filter:drop-shadow(0 2px 16px rgba(248,113,113,.35))}
 .stat.main .v.muted{background:linear-gradient(135deg,#94a3b8,#cbd5e1);filter:none}
 .stat.main .v.good,.stat.main .v.warn,.stat.main .v.bad,.stat.main .v.muted{-webkit-background-clip:text;background-clip:text}
+.avg-badge .raw-b{font-size:12px;font-weight:700;opacity:.8;margin-left:6px}
 .stat.main .exact{font-size:12px;color:var(--muted);font-weight:600;margin-top:4px;letter-spacing:.02em}
 
 .chart-side{display:flex;flex-direction:column;min-width:0}
@@ -1464,7 +1465,7 @@ function renderSummary() {
     weakBox = `
       <div class="stat">
         <div class="k">Da recuperare</div>
-        <div class="v" style="font-size:14px" title="Media esatta: ${fmtG(worst.a)}">${esc(worst.name)} · ${gradeDisplay(worst.a)}</div>
+        <div class="v" style="font-size:14px" title="Media esatta: ${fmtG(worst.a)}">${esc(worst.name)} · ${gradeDisplay(worst.a)} (${fmt(worst.a)})</div>
       </div>`;
   } else if (worst) {
     weakBox = `
@@ -1491,7 +1492,7 @@ function renderSummary() {
       <div class="stat"><div class="k">Materie</div><div class="v">${state.subjects.length}</div></div>
       <div class="stat">
         <div class="k">Migliore</div>
-        <div class="v" style="font-size:14px" ${best ? `title="Media esatta: ${fmtG(best.a)}"` : ''}>${best ? esc(best.name) + ' · ' + gradeDisplay(best.a) : '—'}</div>
+        <div class="v" style="font-size:14px" ${best ? `title="Media esatta: ${fmtG(best.a)}"` : ''}>${best ? esc(best.name) + ' · ' + gradeDisplay(best.a) + ' (' + fmt(best.a) + ')' : '—'}</div>
       </div>
       ${weakBox}
     </div>
@@ -1532,7 +1533,7 @@ function subjectCard(sub, improve) {
   <div class="subject" draggable="true" data-id="${sub.id}">
     <div class="subject-head">
       <div class="subject-name">${esc(sub.name)}</div>
-      <div class="avg-badge ${cls}" ${avg !== null ? `title="Media esatta: ${fmtG(avg)}"` : ''}>${avg === null ? NA() : gradeDisplay(avg)}</div>
+      <div class="avg-badge ${cls}" ${avg !== null ? `title="Media esatta: ${fmtG(avg)}"` : ''}>${avg === null ? NA() : gradeDisplay(avg) + '<span class="raw-b">(' + fmt(avg) + ')</span>'}</div>
       <button class="icon-btn" data-action="del-subject" data-subject="${sub.id}" title="Elimina materia">✕</button>
     </div>
 
