@@ -3302,31 +3302,6 @@ lockEditor(); // stato iniziale: overlay visibile, nessun dato caricato
 </script>
 
 <script type="module">
-  /* ============================================================
-     CONFIGURAZIONE FIREBASE: compila i valori con quelli del TUO progetto
-     (Console Firebase → Impostazioni progetto → Le tue app → Config)
-
-     Servizi da abilitare:
-     - Authentication → Sign-in method → Google (e aggiungi il dominio
-       in Settings → Authorized domains, es. TUO-UTENTE.github.io o localhost)
-     - Firestore Database → crea il database in modalità di produzione
-     - Firestore → Regole: incolla queste regole e pubblica
-
-       rules_version = '2';
-       service cloud.firestore {
-         match /databases/{database}/documents {
-           match /projects/{projectId} {
-             allow read, update, delete: if request.auth != null
-               && resource.data.ownerId == request.auth.uid;
-             allow create: if request.auth != null
-               && request.resource.data.ownerId == request.auth.uid;
-           }
-           match /users/{uid} {
-             allow read, write: if request.auth != null && request.auth.uid == uid;
-           }
-         }
-       }
-     ============================================================ */
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -3335,13 +3310,13 @@ lockEditor(); // stato iniziale: overlay visibile, nessun dato caricato
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   const firebaseConfig = {
-    apiKey: "LA_TUA_API_KEY",
-    authDomain: "LA_TUO_PROGETTO.firebaseapp.com",
-    projectId: "LA_TUO_PROGETTO",
-    storageBucket: "LA_TUO_PROGETTO.appspot.com",
-    messagingSenderId: "LA_TUO_SENDER_ID",
-    appId: "LA_TUA_APP_ID"
-  };
+  apiKey: "AIzaSyCuKHXYl15p8bW448jj6QNH2eqvTyjKamI",
+  authDomain: "erd-studio-ca3be.firebaseapp.com",
+  projectId: "erd-studio-ca3be",
+  storageBucket: "erd-studio-ca3be.firebasestorage.app",
+  messagingSenderId: "1069512491907",
+  appId: "1:1069512491907:web:dc8fc070265e4050a2acb6"
+};
 
   const loginBtn = document.getElementById('btnGoogleLogin');
   const msg = document.getElementById('authMsg');
