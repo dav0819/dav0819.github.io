@@ -6,38 +6,101 @@
 <title>ERD Studio — Editor E-R interattivo</title>
 <script>
   try{
-    var t = localStorage.getItem('erd-theme') ||
-      (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var m = localStorage.getItem('erd-theme-mode') || 'system';
+    var t = m === 'system' ? ((window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light') : m;
     document.documentElement.setAttribute('data-theme', t);
   }catch(_){ document.documentElement.setAttribute('data-theme', 'light'); }
 </script>
 <style>
-  :root{--bg:#f7f9fc;--panel:#fff;--line:#d0d7de;--text:#1f2328;--muted:#57606a;
-    --accent:#0969da;--danger:#cf222e;--ok:#1a7f37;--warn:#9a6700;--canvas:#fbfcfd;}
+  /* ===== Token di colore (chiaro di default) ===== */
+  :root{
+    --bg:#f8fafc; --panel:#ffffff; --panel-2:#f1f5f9; --line:#e2e8f0; --line-strong:#cbd5e1;
+    --text:#0f172a; --muted:#64748b; --accent:#2563eb; --accent-hover:#1d4ed8; --accent-soft:#eff6ff; --on-accent:#ffffff;
+    --danger:#dc2626; --danger-soft:#fef2f2; --ok:#16a34a; --ok-soft:#f0fdf4; --warn:#b45309; --warn-soft:#fffbeb;
+    --canvas:#f8fafc; --grid:#dbe3ec; --shape:#ffffff; --ink:#334155; --svg-text:#0f172a; --sel:#2563eb; --svg-muted:#64748b;
+    --shadow-sm:0 1px 2px rgba(15,23,42,.06); --shadow-md:0 12px 32px -10px rgba(15,23,42,.22);
+    --sql-bg:#0f172a; --sql-text:#e2e8f0;
+    --net:#60a5fa;
+  }
+  /* ===== Tema scuro ===== */
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --bg:#0b1120; --panel:#111827; --panel-2:#1e293b; --line:#1f2a3d; --line-strong:#334155;
+    --text:#f1f5f9; --muted:#94a3b8; --accent:#60a5fa; --accent-hover:#93c5fd; --accent-soft:#172554; --on-accent:#0b1120;
+    --danger:#f87171; --danger-soft:#3b1212; --ok:#4ade80; --ok-soft:#052e16; --warn:#fbbf24; --warn-soft:#2d2006;
+    --canvas:#0f172a; --grid:#1e293b; --shape:#1e293b; --ink:#94a3b8; --svg-text:#f1f5f9; --sel:#60a5fa; --svg-muted:#94a3b8;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.4); --shadow-md:0 14px 36px -10px rgba(0,0,0,.7);
+    --sql-bg:#020617; --sql-text:#e2e8f0;
+  }
+
   *{box-sizing:border-box}
   html,body{height:100%;margin:0}
-  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    background:var(--bg);color:var(--text);display:flex;flex-direction:column;
-    overflow:hidden;font-size:13px}
-  header{display:flex;align-items:center;gap:6px;padding:8px 12px;
-    border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-  header h1{font-size:15px;margin:0 10px 0 0}
+  html{background:var(--bg)}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);
+    display:flex;flex-direction:column;overflow:hidden;font-size:13px;line-height:1.4;-webkit-font-smoothing:antialiased}
+  h1,h2,h3{font-weight:600}
+  .hidden{display:none !important}
+  body.locked > header, body.locked > main, body.dash > header, body.dash > main{display:none !important}
+
+  /* ===== Header comune (dashboard e workspace) ===== */
+  header{display:flex;align-items:center;gap:8px;min-height:64px;padding:10px 16px;background:var(--panel);
+    border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-size:16px;margin:0 6px 0 0;display:flex;align-items:center;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
   header h1 span{color:var(--accent)}
-  button{border:1px solid var(--line);background:#fff;color:var(--text);
-    padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px}
-  button:hover{border-color:#8c959f;background:#f3f4f6}
-  button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-  button.danger{color:var(--danger);border-color:#ffcecb}
-  button.active{border-color:var(--accent);background:#ddf4ff}
-  main{flex:1;display:flex;min-height:0}
-  aside{width:260px;min-width:230px;overflow:auto;border-right:1px solid var(--line);
-    background:var(--panel);padding:12px}
-  aside h2{font-size:12px;margin:0 0 8px;color:var(--muted);text-transform:uppercase;
-    letter-spacing:.5px}
-  .tool-group{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
-  .tool-group button{text-align:left;display:flex;align-items:center;gap:8px;font-size:12px}
-  .tool-icon{font-size:16px;width:20px;text-align:center}
-  #canvasWrap{flex:1;position:relative;min-width:0;background:var(--canvas)}
+  .hsep{width:1px;height:22px;background:var(--line);margin:0 4px}
+  .hgroup{display:flex;align-items:center;gap:6px}
+  .hspacer{flex:1}
+  .mini-logo{width:24px;height:24px;display:inline-block;flex:none;margin-right:8px}
+  #projName{font-size:12.5px;color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #userBox{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+  #cloudStatus{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  #userEmail{color:var(--text);font-weight:500;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* ===== Pulsanti, input, selettori ===== */
+  button{font:inherit;font-size:12.5px;font-weight:500;border:1px solid var(--line-strong);background:var(--panel);
+    color:var(--text);padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;
+    transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
+  button:hover{background:var(--panel-2);border-color:var(--muted)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:disabled{opacity:.55;cursor:default}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  button.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+  button.ghost{border-color:transparent;background:transparent}
+  button.ghost:hover{background:var(--panel-2)}
+  button.danger{color:var(--danger)}
+  button.danger:hover{background:var(--danger-soft);border-color:var(--danger)}
+  button.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+  input,select{font:inherit;font-size:12.5px;padding:6px 9px;border:1px solid var(--line-strong);border-radius:8px;
+    background:var(--panel);color:var(--text)}
+  input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+
+  /* Selettore segmentato per il tema */
+  .seg{display:inline-flex;padding:3px;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel-2)}
+  .seg button{border:none;background:transparent;padding:5px 10px;border-radius:7px;font-size:12px;color:var(--muted)}
+  .seg button:hover{background:transparent;color:var(--text)}
+  .seg button.on{background:var(--panel);color:var(--text);box-shadow:var(--shadow-sm)}
+
+  /* ===== Workspace: toolbar orizzontale + canvas ===== */
+  main{flex:1;display:flex;flex-direction:column;min-height:0}
+  aside#toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 16px;background:var(--panel);
+    border-bottom:1px solid var(--line)}
+  aside#toolbar h2{display:none}
+  .tool-group{display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
+  .tool-group button{display:flex;align-items:center;gap:6px;border:none;background:transparent;padding:6px 10px;font-size:12.5px;border-radius:7px}
+  .tool-group button:hover{background:var(--panel)}
+  .tool-group button.active{background:var(--panel);color:var(--accent);box-shadow:var(--shadow-sm)}
+  .tool-group button.danger:hover{background:var(--danger-soft)}
+  .tool-icon{font-size:15px;width:18px;text-align:center;line-height:1}
+  .tb-spacer{flex:1}
+  details.help{position:relative}
+  details.help summary{list-style:none;cursor:pointer;font-size:12.5px;color:var(--muted);padding:6px 11px;
+    border:1px solid var(--line-strong);border-radius:8px;background:var(--panel)}
+  details.help summary::-webkit-details-marker{display:none}
+  .help-body{position:absolute;right:0;top:calc(100% + 8px);width:320px;background:var(--panel);border:1px solid var(--line);
+    border-radius:12px;padding:14px 16px;box-shadow:var(--shadow-md);font-size:12px;color:var(--muted);line-height:1.6;z-index:50}
+  .help-body b{color:var(--text)}
+  #canvasWrap{flex:1;position:relative;min-height:0;min-width:0;background-color:var(--canvas);
+    background-image:radial-gradient(var(--grid) 1px,transparent 1.2px);background-size:22px 22px}
   svg{width:100%;height:100%;display:block;touch-action:none}
   svg text{user-select:none}
   svg .editable-text{pointer-events:all;cursor:text}
@@ -45,96 +108,82 @@
   svg .assoc-body{cursor:move}
   svg .attr-dot{cursor:grab}
   svg .card-text{pointer-events:all;cursor:pointer}
-  svg .selected-attr{filter:drop-shadow(0 0 3px #0969da)}
+  svg .selected-attr{filter:drop-shadow(0 0 3px var(--sel))}
   svg .generalization-hit{cursor:pointer}
-  #hint{position:absolute;left:12px;bottom:12px;padding:6px 10px;border-radius:6px;
-    background:rgba(255,255,255,.95);border:1px solid var(--line);color:var(--muted);
-    font-size:11px;pointer-events:none;max-width:80%}
+
+  /* Tema applicato al disegno SVG: i colori di render sono mappati sui token */
+  #svg{color:var(--svg-text)}
+  #svg [stroke="#1f2328"]{stroke:var(--ink)}
+  #svg [fill="#1f2328"]:not(text){fill:var(--ink)}
+  #svg text[fill="#1f2328"]{fill:var(--svg-text)}
+  #svg [fill="#fff"],#svg [fill="#ffffff"]{fill:var(--shape)}
+  #svg [stroke="#0969da"]{stroke:var(--sel)}
+  #svg [fill="#0969da"]{fill:var(--sel)}
+  #svg [fill="#57606a"]{fill:var(--svg-muted)}
+
+  #hint{position:absolute;left:16px;bottom:16px;padding:8px 12px;border-radius:10px;background:var(--panel);
+    border:1px solid var(--line);color:var(--muted);font-size:12px;pointer-events:none;max-width:70%;box-shadow:var(--shadow-sm)}
   #hint.active{border-color:var(--accent);color:var(--accent)}
-  #inlineEditor{position:fixed;display:none;padding:2px 4px;border:2px solid var(--accent);
-    border-radius:3px;outline:none;background:#fff;color:var(--text);
-    font-family:system-ui,sans-serif;z-index:1000;box-shadow:0 2px 8px rgba(9,105,218,.15)}
-  #cardPopover{position:fixed;display:none;background:#fff;border:1px solid var(--line);
-    border-radius:8px;padding:6px;box-shadow:0 4px 12px rgba(0,0,0,.15);z-index:1001}
-  #cardPopover button{display:block;width:100%;text-align:left;margin-bottom:3px;
-    font-family:ui-monospace,monospace;padding:5px 8px;border-radius:4px;border:none;
-    background:transparent;cursor:pointer}
-  #cardPopover button:hover{background:#ddf4ff}
-  #cardPopover input{width:100%;padding:4px 6px;border:1px solid var(--line);
-    border-radius:4px;font-size:11px;font-family:ui-monospace,monospace;margin-top:4px}
-  #ctxMenu{position:fixed;display:none;background:#fff;border:1px solid var(--line);
-    border-radius:8px;padding:4px;box-shadow:0 6px 18px rgba(0,0,0,.15);z-index:1002;
-    min-width:200px;font-size:12px}
-  #ctxMenu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
-    padding:6px 10px;border:none;background:transparent;border-radius:4px;cursor:pointer;
-    color:var(--text);font-size:12px}
-  #ctxMenu button:hover{background:#ddf4ff}
-  #ctxMenu .sep{height:1px;background:var(--line);margin:4px 0}
+
+  /* ===== Pannelli contestuali ===== */
+  #inlineEditor{position:fixed;display:none;padding:2px 6px;border:2px solid var(--accent);border-radius:6px;outline:none;
+    background:var(--panel);color:var(--text);font-family:system-ui,sans-serif;z-index:1000;box-shadow:0 0 0 4px var(--accent-soft)}
+  #cardPopover{position:fixed;display:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:6px;box-shadow:var(--shadow-md);z-index:1001}
+  #cardPopover button{display:block;width:100%;text-align:left;margin-bottom:2px;font-family:ui-monospace,monospace;
+    padding:6px 9px;border-radius:6px;border:none;background:transparent}
+  #cardPopover button:hover{background:var(--accent-soft);color:var(--accent)}
+  #cardPopover input{width:100%;padding:5px 7px;border:1px solid var(--line-strong);border-radius:6px;font-size:11px;
+    font-family:ui-monospace,monospace;margin-top:4px;background:var(--panel);color:var(--text)}
+  #ctxMenu{position:fixed;display:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;
+    box-shadow:var(--shadow-md);z-index:1002;min-width:210px;font-size:12.5px}
+  #ctxMenu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:7px 10px;border:none;
+    background:transparent;border-radius:7px;color:var(--text)}
+  #ctxMenu button:hover{background:var(--accent-soft);color:var(--accent)}
   #ctxMenu .danger{color:var(--danger)}
+  #ctxMenu .danger:hover{background:var(--danger-soft);color:var(--danger)}
+  #ctxMenu .sep{height:1px;background:var(--line);margin:5px 0}
+  #selToolbar,#attrToolbar{position:fixed;display:none;gap:4px;background:var(--panel);border:1px solid var(--line);
+    border-radius:14px;padding:6px;box-shadow:var(--shadow-md);z-index:999}
+  #attrToolbar{z-index:1003}
+  #selToolbar button,#attrToolbar button{padding:0;border:none;background:transparent;border-radius:10px;min-width:44px;
+    min-height:44px;display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1}
+  #selToolbar button:hover,#attrToolbar button:hover{background:var(--accent-soft)}
+  #selToolbar button.danger,#attrToolbar button.danger{color:var(--danger)}
+  #selToolbar button.danger:hover,#attrToolbar button.danger:hover{background:var(--danger-soft)}
+  #selToolbar .sep,#attrToolbar .sep{width:1px;background:var(--line);margin:6px 3px}
 
-  #selToolbar{
-    position:fixed; display:none; gap:6px;
-    background:#fff; border:1px solid var(--line);
-    border-radius:12px; padding:8px;
-    box-shadow:0 8px 24px rgba(0,0,0,.18); z-index:999;
-  }
-  #selToolbar button{
-    padding:0; border:none; background:transparent;
-    border-radius:8px; cursor:pointer;
-    min-width:46px; min-height:46px;
-    display:flex; align-items:center; justify-content:center;
-    font-size:22px; line-height:1;
-    transition:background .15s;
-  }
-  #selToolbar button:hover{background:#ddf4ff}
-  #selToolbar button.danger{color:var(--danger)}
-  #selToolbar button.danger:hover{background:#ffebe9}
-  #selToolbar .sep{width:1px; background:var(--line); margin:6px 3px}
-
-  #attrToolbar{
-    position:fixed; display:none; gap:6px;
-    background:#fff; border:1px solid var(--line);
-    border-radius:12px; padding:8px;
-    box-shadow:0 8px 24px rgba(0,0,0,.18); z-index:1003;
-  }
-  #attrToolbar button{
-    padding:0; border:none; background:transparent;
-    border-radius:8px; cursor:pointer;
-    min-width:46px; min-height:46px;
-    display:flex; align-items:center; justify-content:center;
-    font-size:22px; line-height:1;
-    transition:background .15s;
-  }
-  #attrToolbar button:hover{background:#ddf4ff}
-  #attrToolbar button.danger{color:var(--danger)}
-  #attrToolbar button.danger:hover{background:#ffebe9}
-  #attrToolbar .sep{width:1px; background:var(--line); margin:6px 3px}
-
-  .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;
-    align-items:center;justify-content:center;z-index:2000}
+  /* ===== Modali e tabelle ===== */
+  .modal-overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:2000}
   .modal-overlay.open{display:flex}
-  .modal{background:#fff;border-radius:12px;padding:20px;min-width:340px;max-width:90vw;
-    max-height:85vh;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.2)}
-  .modal h3{margin:0 0 14px;font-size:15px}
+  .modal{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:22px;min-width:340px;
+    max-width:90vw;max-height:85vh;overflow:auto;box-shadow:var(--shadow-md)}
+  .modal h3{margin:0 0 14px;font-size:16px}
   .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
-  .logical-table{border:1px solid #d0d7de;border-radius:8px;padding:12px;margin-bottom:12px;background:#fff}
+  .logical-table{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;background:var(--panel)}
   .logical-table h4{margin:0 0 8px;font-size:14px;display:flex;gap:8px;align-items:center}
-  .logical-table h4 input{border:1px solid #d0d7de;border-radius:4px;padding:4px 6px;font-size:14px;font-weight:700;flex:1}
+  .logical-table h4 input{border:1px solid var(--line-strong);border-radius:6px;padding:5px 7px;font-size:14px;font-weight:700;flex:1;
+    background:var(--panel);color:var(--text)}
   .logical-table table{width:100%;border-collapse:collapse;font-size:12px}
-  .logical-table th,.logical-table td{border-bottom:1px solid #eaeef2;padding:4px 6px;text-align:left}
-  .logical-table th{color:#57606a;font-weight:600}
-  .logical-table td input[type=text]{border:1px solid #d0d7de;border-radius:4px;padding:2px 4px;width:100%;font-size:12px}
-  .sql-view{font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;
-    white-space:pre;padding:16px;background:#0d1117;color:#c9d1d9;border-radius:8px;overflow:auto}
-  .issue{border-left:3px solid var(--line);padding:6px 10px;margin-bottom:6px;font-size:12px}
-  .issue.err{border-color:var(--danger);background:#fff0ef}
-  .issue.warn{border-color:var(--warn);background:#fff8c5}
-  .issue.ok{border-color:var(--ok);background:#dafbe1}
-  .print-preview{position:fixed;inset:0;background:#525659;display:none;z-index:3000;flex-direction:column}
+  .logical-table th,.logical-table td{border-bottom:1px solid var(--line);padding:5px 7px;text-align:left}
+  .logical-table th{color:var(--muted);font-weight:600}
+  .logical-table td input[type=text]{border:1px solid var(--line-strong);border-radius:6px;padding:3px 6px;width:100%;font-size:12px;
+    background:var(--panel);color:var(--text)}
+  .sql-view{font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;white-space:pre;padding:16px;background:var(--sql-bg);
+    color:var(--sql-text);border-radius:10px;overflow:auto}
+  .issue{border-left:3px solid var(--line-strong);padding:8px 12px;margin-bottom:6px;font-size:12px;border-radius:0 8px 8px 0;background:var(--panel-2)}
+  .issue.err{border-color:var(--danger);background:var(--danger-soft)}
+  .issue.warn{border-color:var(--warn);background:var(--warn-soft)}
+  .issue.ok{border-color:var(--ok);background:var(--ok-soft)}
+
+  /* ===== Anteprima di stampa (sempre con sfondo chiaro della pagina) ===== */
+  .print-preview{position:fixed;inset:0;background:#334155;display:none;z-index:3000;flex-direction:column}
   .print-preview.open{display:flex}
-  .print-preview-header{display:flex;gap:8px;padding:8px 12px;background:#fff;border-bottom:1px solid #d0d7de;flex-wrap:wrap;align-items:center}
-  .print-preview-body{flex:1;overflow:auto;padding:20px;display:flex;justify-content:center;align-items:flex-start}
-  .print-preview-page{background:#fff;box-shadow:0 4px 20px rgba(0,0,0,.3);position:relative}
+  .print-preview-header{display:flex;gap:10px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);
+    flex-wrap:wrap;align-items:center;color:var(--text)}
+  .print-preview-header label{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
+  .print-preview-body{flex:1;overflow:auto;padding:24px;display:flex;justify-content:center;align-items:flex-start}
+  .print-preview-page{background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.35);position:relative}
   .print-preview-page svg{display:block;width:100%;height:100%}
   @media print {
     body * { visibility: hidden; }
@@ -143,140 +192,100 @@
     @page { margin: 10mm; }
   }
   #printContainer { display: none; }
-  @media(max-width:820px){main{flex-direction:column}
-    aside{width:100%;height:38vh;border-right:0;border-bottom:1px solid var(--line)}}
-  /* ---------- Variabili specifiche del login (chiaro di default) ---------- */
-  :root{--auth-a:#eef4ff;--auth-b:#e7fbf4;--auth-c:#f3ecff;--net:#0969da;--net-fill:rgba(255,255,255,.7);
-    --glass-bg:rgba(255,255,255,.55);--glass-border:rgba(255,255,255,.75);--glass-shadow:rgba(31,35,40,.22);--glow:rgba(9,105,218,.45)}
-  :root[data-theme="dark"]{color-scheme:dark;--bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#e6edf3;--muted:#8b949e;
-    --accent:#58a6ff;--danger:#ff7b72;--ok:#3fb950;--warn:#d29922;--canvas:#0d1117;
-    --auth-a:#0d1117;--auth-b:#0b2633;--auth-c:#1c1636;--net:#58a6ff;--net-fill:rgba(22,27,34,.7);
-    --glass-bg:rgba(22,27,34,.55);--glass-border:rgba(139,148,158,.25);--glass-shadow:rgba(0,0,0,.6);--glow:rgba(88,166,255,.5)}
-  html{background:var(--bg)}
 
-  /* ---------- Header: utente e tema ---------- */
-  #userBox{margin-left:0;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-  #cloudStatus{font-size:11px;color:var(--muted);white-space:nowrap}
-  #userEmail{color:var(--text);font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .hidden{display:none !important}
-  body.locked > header, body.locked > main, body.dash > header, body.dash > main{display:none !important}
-  #projName{font-size:12px;color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .mini-logo{width:22px;height:22px;display:inline-block;vertical-align:-5px;margin-right:6px}
+  /* ===== Login: due colonne ===== */
+  #authOverlay{position:fixed;inset:0;z-index:5000;display:grid;grid-template-columns:40% 60%;background:var(--panel)}
+  #authOverlay.hidden{display:none !important}
+  .auth-brand{--net:#60a5fa;position:relative;overflow:hidden;color:#f1f5f9;
+    background:linear-gradient(160deg,#0f172a 0%,#1e293b 100%);display:flex;align-items:center;padding:56px}
+  .auth-net{position:absolute;inset:0;width:100%;height:100%;opacity:.3}
+  .net-line{stroke:var(--net);stroke-opacity:.5;stroke-width:1.5;fill:none}
+  .net-node{fill:rgba(30,41,59,.85);stroke:var(--net);stroke-opacity:.7;stroke-width:1.5}
+  .auth-brand-inner{position:relative;z-index:1;max-width:400px}
+  .brand-row{display:flex;align-items:center;font-size:20px;font-weight:700;letter-spacing:-.2px}
+  .brand-row span{color:#60a5fa;margin-left:4px}
+  .auth-brand h2{font-size:30px;line-height:1.2;margin:40px 0 14px;font-weight:700;letter-spacing:-.6px}
+  .auth-brand p{color:#94a3b8;font-size:15px;line-height:1.6;margin:0}
+  .auth-form-col{position:relative;display:flex;align-items:center;justify-content:center;padding:48px 24px;background:var(--panel)}
+  .auth-form-col .seg{position:absolute;top:20px;right:20px}
+  .auth-card{width:100%;max-width:360px;animation:cardIn .6s cubic-bezier(.2,.8,.2,1) both}
+  .auth-card h1{font-size:24px;margin:0 0 6px;letter-spacing:-.3px}
+  .auth-lead{color:var(--muted);font-size:14px;margin:0 0 24px}
+  #btnGoogleLogin{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 14px;
+    font-size:14px;font-weight:600;border-radius:10px;background:var(--panel);color:var(--text);border:1px solid var(--line-strong)}
+  #btnGoogleLogin:hover{border-color:var(--muted);background:var(--panel-2)}
+  .g-icon{width:18px;height:18px;display:block}
+  .auth-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;margin:18px 0}
+  .auth-divider::before,.auth-divider::after{content:"";flex:1;height:1px;background:var(--line)}
+  #authForm{display:flex;flex-direction:column;gap:14px}
+  #authForm label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:500}
+  #authForm input{padding:10px 12px;font-size:14px;border-radius:10px}
+  #authSubmit{width:100%;padding:11px;font-size:14px;font-weight:600;border-radius:10px;margin-top:4px}
+  .auth-switch{font-size:13px;color:var(--muted);text-align:center;margin:18px 0 0}
+  .auth-switch button{border:none;background:none;color:var(--accent);padding:0 4px;font-weight:600;font-size:13px}
+  .auth-switch button:hover{background:none;text-decoration:underline}
+  #authMsg{min-height:18px;font-size:12.5px;margin:14px 0 0;color:var(--danger)}
+  @media (max-width:820px){ #authOverlay{grid-template-columns:1fr} .auth-brand{display:none} }
 
-  /* ---------- Dashboard progetti ---------- */
+  /* ===== Dashboard file ===== */
   #dashboard{position:fixed;inset:0;z-index:4000;overflow:auto;background:var(--bg);display:flex;flex-direction:column}
   #dashboard.hidden{display:none !important}
-  #dashboard .auth-bg{position:fixed;opacity:.25;pointer-events:none}
-  .dash-header{position:relative;z-index:1}
-  .dash-header h1{display:flex;align-items:center}
-  .dash-spacer{flex:1}
-  .dash-user{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-  .dash-main{position:relative;z-index:1;width:100%;max-width:1100px;margin:0 auto;padding:28px 24px 60px}
-  .dash-toolbar{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:20px}
-  .dash-toolbar h2{margin:0;font-size:22px}
+  .dash-header{position:sticky;top:0;z-index:10}
+  .dash-user{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
+  #dashUserEmail{color:var(--text);font-weight:500}
+  .dash-main{width:100%;max-width:1200px;margin:0 auto;padding:32px 24px 64px}
+  .dash-toolbar{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:24px}
+  .dash-toolbar h2{margin:0;font-size:24px;letter-spacing:-.3px}
   .dash-sub{margin:4px 0 0;color:var(--muted);font-size:13px}
   .dash-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-  #dashSearch{width:240px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:13px}
-  #btnNewProject{padding:9px 16px;font-size:13px;border-radius:999px;box-shadow:0 4px 14px var(--glow)}
-  .legacy-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;
-    background:var(--panel);border:1px solid var(--accent);margin-bottom:18px;font-size:13px}
+  #dashSearch{width:260px;padding:9px 12px;border-radius:10px}
+  #btnNewProject{padding:9px 16px;font-size:13px;border-radius:10px}
+  .legacy-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--panel);
+    border:1px solid var(--accent);margin-bottom:20px;font-size:13px}
   .legacy-bar span{flex:1;min-width:220px}
   .legacy-bar.hidden{display:none !important}
   .dash-empty{color:var(--muted);text-align:center;padding:40px 0;margin:0}
-  .proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
-  .proj-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;cursor:pointer;
-    display:flex;flex-direction:column;gap:8px;min-height:150px;
-    transition:transform .2s ease,box-shadow .25s ease,border-color .25s ease}
-  .proj-card:hover{transform:translateY(-3px);border-color:var(--accent);box-shadow:0 12px 28px -12px var(--glow)}
-  .proj-card h3{margin:0;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .empty-state{display:flex;flex-direction:column;align-items:center;gap:10px;padding:72px 20px;border:1px dashed var(--line-strong);
+    border-radius:16px;background:var(--panel);text-align:center}
+  .empty-ico{width:56px;height:56px;border-radius:16px;background:var(--accent-soft);color:var(--accent);
+    display:grid;place-items:center;font-size:26px;margin-bottom:6px}
+  .empty-state h3{margin:0;font-size:18px}
+  .empty-state p{margin:0 0 10px;color:var(--muted)}
+  .proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:20px}
+  .proj-card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:12px;cursor:pointer;
+    box-shadow:var(--shadow-sm);transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+  .proj-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-md);border-color:var(--line-strong)}
+  .proj-thumb{height:140px;border-radius:12px 12px 0 0;background-color:var(--canvas);
+    background-image:radial-gradient(var(--grid) 1px,transparent 1.2px);background-size:14px 14px;
+    display:flex;align-items:center;justify-content:center;overflow:hidden;border-bottom:1px solid var(--line)}
+  .proj-thumb svg{width:100%;height:100%}
+  .proj-thumb rect{fill:var(--shape);stroke:var(--ink);stroke-width:1.6}
+  .thumb-ph{color:var(--line-strong);font-size:34px}
+  .proj-body{position:relative;padding:14px 16px 16px;display:flex;flex-direction:column;gap:4px}
+  .proj-title{display:flex;align-items:center;gap:6px}
+  .proj-title h3{margin:0;font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .kebab{border:none;background:transparent;padding:2px 8px;font-size:18px;line-height:1;color:var(--muted);border-radius:6px}
+  .kebab:hover{background:var(--panel-2);color:var(--text)}
   .proj-meta{font-size:12px;color:var(--muted)}
-  .proj-stats{font-size:12px;color:var(--muted);margin-top:auto}
-  .proj-actions{display:flex;gap:8px;margin-top:6px}
-  .proj-actions button{font-size:12px;padding:5px 9px}
+  .proj-menu{position:absolute;right:10px;top:44px;z-index:20;min-width:170px;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;box-shadow:var(--shadow-md);padding:5px}
+  .proj-menu.hidden{display:none !important}
+  .proj-menu button{display:block;width:100%;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:6px;font-size:13px}
+  .proj-menu button:hover{background:var(--accent-soft);color:var(--accent)}
+  .proj-menu button.danger:hover{background:var(--danger-soft);color:var(--danger)}
 
-  .theme-toggle{width:36px;height:36px;padding:0;border-radius:50%;display:inline-grid;place-items:center;
-    border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;
-    transition:transform .45s cubic-bezier(.2,.8,.2,1),background .3s,border-color .3s}
-  .theme-toggle:hover{transform:rotate(25deg)}
-  #btnTheme{margin-left:auto}
-  .ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
-  .ico-moon{display:none}
-  :root[data-theme="dark"] .ico-sun{display:none}
-  :root[data-theme="dark"] .ico-moon{display:block}
-
-  /* ---------- Schermata di login ---------- */
-  #authOverlay{position:fixed;inset:0;z-index:5000;display:flex;align-items:center;justify-content:center;
-    overflow:hidden;background:var(--bg);padding:20px}
-  #authOverlay.hidden{display:none !important}
-  .auth-bg{position:absolute;inset:0;background:linear-gradient(120deg,var(--auth-a),var(--auth-b),var(--auth-c),var(--auth-a));
-    background-size:300% 300%;animation:bgShift 18s ease-in-out infinite}
-  .auth-net{position:absolute;inset:0;width:100%;height:100%}
-  .net-line{stroke:var(--net);stroke-opacity:.35;stroke-width:1.5;fill:none}
+  /* ===== Animazioni login ===== */
   .flow{stroke-dasharray:6 10;animation:flow 6s linear infinite}
   .flow.f2{animation-duration:8s;animation-direction:reverse}
   .flow.f3{animation-duration:10s}
-  .net-node{fill:var(--net-fill);stroke:var(--net);stroke-opacity:.55;stroke-width:1.5}
   .float{animation:float 9s ease-in-out infinite}
   .d1{animation-delay:-2s}.d2{animation-delay:-5s}.d3{animation-delay:-7s}.d4{animation-delay:-3.5s}
-  @keyframes bgShift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
   @keyframes flow{to{stroke-dashoffset:-160}}
   @keyframes float{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-16px)}}
-  @keyframes cardIn{from{opacity:0;transform:translateY(14px) scale(.94)}to{opacity:1;transform:none}}
-  @keyframes logoIn{from{opacity:0;transform:scale(.6) rotate(-8deg)}to{opacity:1;transform:none}}
-  .auth-theme{position:absolute;top:20px;right:20px;z-index:2}
-  .auth-card{position:relative;z-index:1;width:100%;max-width:400px;padding:38px 32px 30px;border-radius:24px;text-align:center;
-    background:var(--glass-bg);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);
-    border:1px solid var(--glass-border);
-    box-shadow:0 30px 70px -20px var(--glass-shadow),inset 0 1px 0 rgba(255,255,255,.25);
-    animation:cardIn .9s cubic-bezier(.2,.8,.2,1) both}
-  .auth-logo{width:68px;height:68px;margin:0 auto 14px;display:block;
-    animation:logoIn .8s cubic-bezier(.2,.8,.2,1) .2s both;filter:drop-shadow(0 0 14px var(--glow))}
-  .auth-title{font-size:30px;font-weight:800;letter-spacing:-.5px;margin:0 0 4px;color:var(--text)}
-  .auth-title span{background:linear-gradient(90deg,#58a6ff,#a371f7);-webkit-background-clip:text;background-clip:text;color:transparent}
-  .auth-sub{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:0 0 20px}
-  .auth-desc{font-size:13px;line-height:1.55;color:var(--muted);margin:0 0 26px}
-  #btnGoogleLogin{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:12px;
-    padding:12px 24px;font-size:15px;font-weight:600;border-radius:999px;border:1px solid var(--glass-border);
-    background:#fff;color:#1f2328;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.12);
-    transition:transform .2s ease,box-shadow .3s ease,opacity .3s}
-  #btnGoogleLogin:hover{transform:translateY(-2px);
-    box-shadow:0 0 0 4px rgba(88,166,255,.18),0 0 28px var(--glow),0 10px 24px rgba(0,0,0,.18)}
-  #btnGoogleLogin:active{transform:translateY(0) scale(.98)}
-  #btnGoogleLogin::after{content:"";position:absolute;top:0;left:-75%;width:50%;height:100%;
-    background:linear-gradient(100deg,transparent,rgba(255,255,255,.7),transparent);transform:skewX(-20deg);transition:left .7s ease}
-  #btnGoogleLogin:hover::after{left:125%}
-  #btnGoogleLogin:disabled{opacity:.6;cursor:default;transform:none;box-shadow:0 4px 14px rgba(0,0,0,.12)}
-  #btnGoogleLogin:disabled::after{display:none}
-  .g-icon{width:20px;height:20px;display:block}
-  #authMsg{min-height:18px;font-size:12px;margin:14px 0 0;color:var(--muted)}
+  @keyframes cardIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
   @media (prefers-reduced-motion: reduce){
-    .auth-bg,.flow,.float,.auth-card,.auth-logo{animation:none !important}
+    .flow,.float,.auth-card{animation:none !important}
   }
-
-  /* ---------- Tema scuro: editor e finestre ---------- */
-  html[data-theme="dark"] button:not(.theme-toggle):not(.primary):not(#btnGoogleLogin){background:#21262d;color:var(--text);border-color:var(--line)}
-  html[data-theme="dark"] button:not(.theme-toggle):not(.primary):not(#btnGoogleLogin):hover{background:#30363d;border-color:#8b949e}
-  html[data-theme="dark"] button.primary{background:var(--accent);color:#0d1117;border-color:var(--accent)}
-  html[data-theme="dark"] button.danger{color:var(--danger);border-color:#6e2a28}
-  html[data-theme="dark"] button.active{background:#153047;border-color:var(--accent)}
-  html[data-theme="dark"] input,html[data-theme="dark"] select{background:var(--bg);color:var(--text);border-color:var(--line)}
-  html[data-theme="dark"] .modal,html[data-theme="dark"] #cardPopover,html[data-theme="dark"] #ctxMenu,
-  html[data-theme="dark"] #selToolbar,html[data-theme="dark"] #attrToolbar,html[data-theme="dark"] .print-preview-header{
-    background:var(--panel);color:var(--text);border-color:var(--line)}
-  html[data-theme="dark"] #cardPopover button:hover,html[data-theme="dark"] #ctxMenu button:hover,
-  html[data-theme="dark"] #selToolbar button:hover,html[data-theme="dark"] #attrToolbar button:hover{background:#153047}
-  html[data-theme="dark"] #selToolbar button.danger:hover,html[data-theme="dark"] #attrToolbar button.danger:hover{background:#3d1f20}
-  html[data-theme="dark"] #inlineEditor{background:var(--panel);color:var(--text)}
-  html[data-theme="dark"] #cardPopover input{background:var(--bg);color:var(--text);border-color:var(--line)}
-  html[data-theme="dark"] #hint{background:rgba(22,27,34,.92);border-color:var(--line)}
-  html[data-theme="dark"] .modal-overlay{background:rgba(0,0,0,.6)}
-  html[data-theme="dark"] .logical-table{background:var(--panel);border-color:var(--line)}
-  html[data-theme="dark"] .logical-table h4 input,html[data-theme="dark"] .logical-table td input[type=text]{background:var(--bg);color:var(--text);border-color:var(--line)}
-  html[data-theme="dark"] .logical-table th,html[data-theme="dark"] .logical-table td{border-bottom-color:#21262d;color:var(--text)}
-  html[data-theme="dark"] .logical-table th{color:var(--muted)}
-  html[data-theme="dark"] .issue.err{background:#3d1f20}
-  html[data-theme="dark"] .issue.warn{background:#3b2e0a}
-  html[data-theme="dark"] .issue.ok{background:#0f2d1a}
 
   /* Transizione fluida solo durante il cambio tema */
   html.theme-anim, html.theme-anim *{
@@ -286,7 +295,7 @@
 <body class="locked">
 
 <div id="authOverlay">
-  <div class="auth-bg" aria-hidden="true">
+  <div class="auth-brand" aria-hidden="true">
     <svg class="auth-net" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
       <line class="net-line flow" x1="180" y1="190" x2="520" y2="340"/>
       <line class="net-line flow f2" x1="520" y1="340" x2="860" y2="170"/>
@@ -306,50 +315,38 @@
       <g class="float d3"><rect class="net-node" x="1040" y="760" width="130" height="58" rx="6"/></g>
       <g class="float d4"><circle class="net-node" cx="240" cy="720" r="14"/></g>
     </svg>
+    <div class="auth-brand-inner">
+      <div class="brand-row"><svg class="mini-logo" style="width:30px;height:30px;margin-right:10px" viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="6" width="24" height="18" rx="4" fill="none" stroke="#2563eb" stroke-width="5"/><rect x="35" y="40" width="24" height="18" rx="4" fill="none" stroke="#7c3aed" stroke-width="5"/><polygon points="32,20 41,30 32,40 23,30" fill="#2563eb"/></svg>ERD<span>Studio</span></div>
+      <h2>Progetta basi di dati con il modello Entità-Relazione.</h2>
+      <p>Entità, associazioni, generalizzazioni e modello logico in un unico spazio di lavoro, con i tuoi diagrammi sincronizzati nel cloud.</p>
+    </div>
   </div>
 
-  <button id="btnThemeAuth" class="theme-toggle auth-theme" type="button" title="Cambia tema chiaro/scuro" aria-label="Cambia tema">
-    <svg class="ico ico-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-    <svg class="ico ico-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-  </button>
-
-  <div class="auth-card">
-    <svg class="auth-logo" viewBox="0 0 64 64" aria-hidden="true">
-      <defs>
-        <linearGradient id="authGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#a371f7"/>
-        </linearGradient>
-      </defs>
-      <rect x="5" y="6" width="24" height="18" rx="4" fill="none" stroke="url(#authGrad)" stroke-width="3"/>
-      <rect x="35" y="40" width="24" height="18" rx="4" fill="none" stroke="url(#authGrad)" stroke-width="3"/>
-      <polygon points="32,20 41,30 32,40 23,30" fill="url(#authGrad)"/>
-      <path d="M17 24V30H23M41 30H47V40" fill="none" stroke="url(#authGrad)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <h1 class="auth-title">ERD <span>Studio</span></h1>
-    <p class="auth-sub">Editor E-R interattivo</p>
-    <p class="auth-desc">Accedi con il tuo account Google per aprire l'editor e sincronizzare i tuoi diagrammi nel cloud.</p>
-    <button id="btnGoogleLogin" type="button">
-      <svg class="g-icon" viewBox="0 0 48 48" aria-hidden="true">
-        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-      </svg>
-      <span>Accedi con Google</span>
-    </button>
-    <p id="authMsg"></p>
-  </div>
+  <section class="auth-form-col">
+    <div class="seg" role="group" aria-label="Tema"><button type="button" data-theme-mode="light">Chiaro</button><button type="button" data-theme-mode="dark">Scuro</button><button type="button" data-theme-mode="system">Sistema</button></div>
+    <div class="auth-card">
+      <h1 id="authTitle">Accedi a ERD Studio</h1>
+      <p class="auth-lead" id="authLead">Bentornato. Inserisci le tue credenziali per continuare.</p>
+      <button id="btnGoogleLogin" type="button"><svg class="g-icon" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continua con Google</span></button>
+      <div class="auth-divider">oppure</div>
+      <form id="authForm" novalidate>
+        <label>Email <input id="authEmail" type="email" autocomplete="email" placeholder="nome@esempio.it"></label>
+        <label>Password <input id="authPassword" type="password" autocomplete="current-password" placeholder="Almeno 6 caratteri"></label>
+        <button id="authSubmit" class="primary" type="submit">Accedi</button>
+      </form>
+      <p id="authMsg"></p>
+      <p class="auth-switch"><span id="authSwitchText">Non hai un account?</span> <button id="authToggle" type="button">Registrati</button></p>
+    </div>
+  </section>
 </div>
 
 <section id="dashboard" class="hidden" aria-label="I tuoi progetti">
-  <div class="auth-bg" aria-hidden="true"></div>
   <header class="dash-header">
-    <h1><svg class="mini-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="6" width="24" height="18" rx="4" fill="none" stroke="#58a6ff" stroke-width="5"/><rect x="35" y="40" width="24" height="18" rx="4" fill="none" stroke="#a371f7" stroke-width="5"/><polygon points="32,20 41,30 32,40 23,30" fill="#58a6ff"/></svg>ERD <span>Studio</span></h1>
-    <div class="dash-spacer"></div>
-    <button id="btnThemeDash" class="theme-toggle" type="button" title="Cambia tema chiaro/scuro" aria-label="Cambia tema">
-      <svg class="ico ico-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-      <svg class="ico ico-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-    </button>
+    <h1><svg class="mini-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="6" width="24" height="18" rx="4" fill="none" stroke="#2563eb" stroke-width="5"/><rect x="35" y="40" width="24" height="18" rx="4" fill="none" stroke="#7c3aed" stroke-width="5"/><polygon points="32,20 41,30 32,40 23,30" fill="#2563eb"/></svg>ERD <span>Studio</span></h1>
+    <span class="hsep"></span>
+    <span style="font-weight:600">I miei file</span>
+    <div class="hspacer"></div>
+    <div class="seg" role="group" aria-label="Tema"><button type="button" data-theme-mode="light">Chiaro</button><button type="button" data-theme-mode="dark">Scuro</button><button type="button" data-theme-mode="system">Sistema</button></div>
     <div class="dash-user">
       <span id="dashUserEmail"></span>
       <button id="btnLogoutDash" type="button">Esci</button>
@@ -358,7 +355,7 @@
   <main class="dash-main">
     <div class="dash-toolbar">
       <div>
-        <h2>I tuoi progetti</h2>
+        <h2>I miei file</h2>
         <p class="dash-sub">Diagrammi E-R salvati nel tuo account</p>
       </div>
       <div class="dash-tools">
@@ -371,66 +368,83 @@
       <button id="legacyImport" class="primary" type="button">Importa</button>
       <button id="legacyDismiss" type="button">Ignora</button>
     </div>
-    <p id="dashEmpty" class="dash-empty"></p>
+    <div id="dashEmpty" class="dash-empty"></div>
     <div id="dashList" class="proj-grid"></div>
   </main>
 </section>
 
 <header>
-  <button id="btnBack" type="button" title="Torna all'elenco dei file">&larr; File</button>
-  <h1><svg class="mini-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="6" width="24" height="18" rx="4" fill="none" stroke="#58a6ff" stroke-width="5"/><rect x="35" y="40" width="24" height="18" rx="4" fill="none" stroke="#a371f7" stroke-width="5"/><polygon points="32,20 41,30 32,40 23,30" fill="#58a6ff"/></svg>ERD <span>Studio</span></h1>
+  <button id="btnBack" class="ghost" type="button" title="Torna all'elenco dei file">← File</button>
+  <h1><svg class="mini-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="6" width="24" height="18" rx="4" fill="none" stroke="#2563eb" stroke-width="5"/><rect x="35" y="40" width="24" height="18" rx="4" fill="none" stroke="#7c3aed" stroke-width="5"/><polygon points="32,20 41,30 32,40 23,30" fill="#2563eb"/></svg>ERD <span>Studio</span></h1>
   <span id="projName"></span>
-  <button id="btnNew" class="danger" title="Nuovo progetto">Nuovo</button>
-  <button id="btnSave" title="Salva (Ctrl+S)">Salva</button>
-  <button id="btnLoad" title="Apri file .erd">Apri .erd</button>
-  <button id="btnUndo" title="Annulla (Ctrl+Z)">↶</button>
-  <button id="btnRedo" title="Ripristina (Ctrl+Y)">↷</button>
-  <button id="btnExportERD" title="Esporta in formato .erd">Esporta .erd</button>
-  <button id="btnExportPNG">Esporta PNG</button>
-  <button id="btnExportSVG">Esporta SVG</button>
-  <button id="btnPrint">Stampa/PDF ▾</button>
-  <button id="btnModel" class="primary">Modello Logico</button>
-  <button id="btnSQL" class="primary">SQL</button>
-  <button id="btnValidate">Validazione</button>
-  <input id="fileInput" type="file" accept=".erd" hidden>
-  <button id="btnTheme" class="theme-toggle" type="button" title="Cambia tema chiaro/scuro" aria-label="Cambia tema">
-    <svg class="ico ico-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-    <svg class="ico ico-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-  </button>
+  <span class="hsep"></span>
+  <div class="hgroup">
+    <button id="btnSave" class="primary" title="Salva (Ctrl+S)">Salva</button>
+    <button id="btnNew" title="Svuota il diagramma corrente">Nuovo</button>
+    <button id="btnLoad" title="Apri file .erd">Apri</button>
+    <button id="btnExportERD" title="Esporta in formato .erd">Esporta .erd</button>
+    <button id="btnExportPNG" title="Esporta PNG">PNG</button>
+    <button id="btnExportSVG" title="Esporta SVG">SVG</button>
+  </div>
+  <span class="hsep"></span>
+  <div class="hgroup">
+    <button id="btnUndo" class="ghost" title="Annulla (Ctrl+Z)">↶</button>
+    <button id="btnRedo" class="ghost" title="Ripristina (Ctrl+Y)">↷</button>
+  </div>
+  <span class="hsep"></span>
+  <div class="hgroup">
+    <button id="btnModel" title="Modello logico">Modello logico</button>
+    <button id="btnSQL" title="Genera SQL">SQL</button>
+    <button id="btnValidate" title="Validazione">Validazione</button>
+    <button id="btnPrint" title="Stampa / PDF">Stampa/PDF ▾</button>
+  </div>
+  <div class="hspacer"></div>
+  <div class="seg" role="group" aria-label="Tema"><button type="button" data-theme-mode="light">Chiaro</button><button type="button" data-theme-mode="dark">Scuro</button><button type="button" data-theme-mode="system">Sistema</button></div>
   <div id="userBox" class="hidden">
     <span id="cloudStatus"></span>
     <span id="userEmail"></span>
-    <button id="btnLogout">Esci</button>
+    <button id="btnLogout" class="ghost" type="button">Esci</button>
   </div>
+  <input id="fileInput" type="file" accept=".erd" hidden>
 </header>
 
 <main>
-  <aside>
-    <h2>Strumenti</h2>
-    <div class="tool-group">
-      <button id="toolEntity" title="Entità (rettangolo)"><span class="tool-icon">▭</span> Entità</button>
-      <button id="toolAssoc" title="Associazione (rombo)"><span class="tool-icon">◇</span> Associazione</button>
-      <button id="toolAssocEntity" title="Entità associativa (rombo nel rettangolo)"><span class="tool-icon">▣</span> Entità associativa</button>
-      <button id="toolGeneralization" title="Generalizzazione (padre → figli)"><span class="tool-icon">△</span> Generalizzazione</button>
+  <aside id="toolbar" aria-label="Strumenti">
+    <div class="tool-group" role="group" aria-label="Selezione">
+      <button id="toolSelect" class="active" title="Seleziona (V)"><span class="tool-icon">↖</span>Seleziona</button>
     </div>
-    <h2>Azioni</h2>
-    <div class="tool-group">
-      <button id="toolSelect" class="active"><span class="tool-icon">↖</span> Seleziona</button>
-      <button id="toolDelete" class="danger"><span class="tool-icon">🗑</span> Elimina (Del)</button>
+    <div class="tool-group" role="group" aria-label="Entità">
+      <button id="toolEntity" title="Entità (rettangolo)"><span class="tool-icon">▭</span>Entità</button>
     </div>
-    <p style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:16px">
-      <b>Modifica diretta:</b><br>
-      • Click sul testo: modifica immediata<br>
-      • Trascina il rettangolo/rombo: sposta<br>
-      • Trascina il pallino: sposta attributo<br>
-      • Click sul pallino = tendina attributo<br>
-      • Click sulla cardinalità = modifica<br>
-      <br>
-      <b>Generalizzazione:</b><br>
-      • Click sul padre<br>
-      • Click su uno o più figli<br>
-      • Enter per confermare · Esc per annullare
-    </p>
+    <div class="tool-group" role="group" aria-label="Associazione">
+      <button id="toolAssoc" title="Associazione (rombo)"><span class="tool-icon">◇</span>Associazione</button>
+    </div>
+    <div class="tool-group" role="group" aria-label="Entità associativa">
+      <button id="toolAssocEntity" title="Entità associativa (rombo nel rettangolo)"><span class="tool-icon">▣</span>Entità associativa</button>
+    </div>
+    <div class="tool-group" role="group" aria-label="Generalizzazione">
+      <button id="toolGeneralization" title="Generalizzazione (padre → figli)"><span class="tool-icon">△</span>Generalizzazione</button>
+    </div>
+    <div class="tool-group" role="group" aria-label="Elimina">
+      <button id="toolDelete" class="danger" title="Elimina (Del)"><span class="tool-icon">🗑</span>Elimina</button>
+    </div>
+    <div class="tb-spacer"></div>
+    <details class="help">
+      <summary>Guida rapida</summary>
+      <div class="help-body">
+        <b>Modifica diretta:</b><br>
+        • Click sul testo: modifica immediata<br>
+        • Trascina il rettangolo/rombo: sposta<br>
+        • Trascina il pallino: sposta attributo<br>
+        • Click sul pallino = tendina attributo<br>
+        • Click sulla cardinalità = modifica<br>
+        <br>
+        <b>Generalizzazione:</b><br>
+        • Click sul padre<br>
+        • Click su uno o più figli<br>
+        • Enter per confermare · Esc per annullare
+      </div>
+    </details>
   </aside>
 
   <section id="canvasWrap">
@@ -3094,6 +3108,7 @@ function lockEditor(){
   clearTimeout(cloudTimer); cloudTimer = null;
   $('#userBox').classList.add('hidden');
   $('#btnGoogleLogin').disabled = false;
+  $('#authSubmit').disabled = false;
   setAuthMsg('');
   setScreen('login');
 }
@@ -3112,6 +3127,7 @@ async function showDashboard(){
   appReady = false; cloudReady = false; currentProjectId = null;
   setScreen('dash');
   $('#dashSearch').value = '';
+  $('#dashEmpty').className = 'dash-empty';
   $('#dashEmpty').textContent = 'Caricamento dei progetti…';
   $('#dashList').innerHTML = '';
   await loadDashboard();
@@ -3127,33 +3143,67 @@ async function loadDashboard(){
     console.error(err);
     dashCache = [];
     $('#dashList').innerHTML = '';
-    $('#dashEmpty').textContent = 'Impossibile caricare i progetti: ' + (err.message || err);
+    $('#dashEmpty').className = 'dash-empty'; $('#dashEmpty').textContent = 'Impossibile caricare i progetti: ' + (err.message || err);
   }
+}
+function thumbSvg(json){
+  let d = {};
+  try{ d = JSON.parse(json || '{}'); }catch(_){}
+  const ents = (d.entities || []).filter(e => typeof e.x === 'number' && typeof e.y === 'number');
+  if(!ents.length) return '<span class="thumb-ph" aria-hidden="true">▭</span>';
+  const W = 120, H = 44, VW = 240, VH = 140, pad = 20;
+  const minX = Math.min(...ents.map(e => e.x)), minY = Math.min(...ents.map(e => e.y));
+  const maxX = Math.max(...ents.map(e => e.x + W)), maxY = Math.max(...ents.map(e => e.y + H));
+  const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+  const k = Math.min((VW - 2*pad) / bw, (VH - 2*pad) / bh, 1);
+  const ox = (VW - bw*k) / 2, oy = (VH - bh*k) / 2;
+  const rects = ents.map(e =>
+    `<rect x="${(ox + (e.x - minX)*k).toFixed(1)}" y="${(oy + (e.y - minY)*k).toFixed(1)}" width="${(W*k).toFixed(1)}" height="${(H*k).toFixed(1)}" rx="3"/>`
+  ).join('');
+  return `<svg viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${rects}</svg>`;
+}
+function buildCard(p){
+  const c = countOf(p.data);
+  const card = document.createElement('article');
+  card.className = 'proj-card';
+  card.dataset.id = p.id;
+  card.innerHTML =
+    '<div class="proj-thumb">' + thumbSvg(p.data) + '</div>' +
+    '<div class="proj-body">' +
+      '<div class="proj-title"><h3></h3>' +
+        '<button class="kebab" type="button" data-act="menu" aria-label="Azioni progetto">⋮</button></div>' +
+      '<div class="proj-meta"></div>' +
+      '<div class="proj-menu hidden">' +
+        '<button type="button" data-act="open">Apri</button>' +
+        '<button type="button" data-act="rename">Rinomina</button>' +
+        '<button type="button" class="danger" data-act="delete">Elimina</button>' +
+      '</div>' +
+    '</div>';
+  card.querySelector('h3').textContent = p.name;
+  card.querySelector('.proj-meta').textContent =
+    'Modificato il ' + fmtDate(p.updatedMs) + ' · ' + c.entities + ' entità';
+  return card;
 }
 function renderDashboard(){
   const q = $('#dashSearch').value.trim().toLowerCase();
   const items = dashCache.filter(p => p.name.toLowerCase().includes(q));
   const list = $('#dashList');
+  const empty = $('#dashEmpty');
   list.innerHTML = '';
-  $('#dashEmpty').textContent = !dashCache.length
-    ? 'Non hai ancora nessun progetto. Crea il primo con "Nuovo progetto".'
-    : (items.length ? '' : 'Nessun progetto corrisponde alla ricerca.');
-  for(const p of items){
-    const c = countOf(p.data);
-    const card = document.createElement('article');
-    card.className = 'proj-card';
-    card.dataset.id = p.id;
-    const h = document.createElement('h3'); h.textContent = p.name;
-    const meta = document.createElement('div'); meta.className = 'proj-meta';
-    meta.textContent = 'Ultima modifica: ' + fmtDate(p.updatedMs);
-    const stats = document.createElement('div'); stats.className = 'proj-stats';
-    stats.textContent = c.entities + ' entità · ' + c.associations + ' associazioni';
-    const actions = document.createElement('div'); actions.className = 'proj-actions';
-    actions.innerHTML = '<button type="button" data-act="rename">Rinomina</button>' +
-                        '<button type="button" class="danger" data-act="delete">Elimina</button>';
-    card.append(h, meta, stats, actions);
-    list.appendChild(card);
+  if(!dashCache.length){
+    empty.className = 'empty-state';
+    empty.innerHTML = '<div class="empty-ico" aria-hidden="true">▭</div>' +
+      '<h3>Nessun progetto ancora</h3>' +
+      '<p>Crea il tuo primo diagramma E-R e salvalo nel tuo account.</p>' +
+      '<button class="primary" type="button" data-act="new">Crea il tuo primo progetto</button>';
+    return;
   }
+  empty.className = 'dash-empty';
+  empty.textContent = items.length ? '' : 'Nessun progetto corrisponde alla ricerca.';
+  for(const p of items) list.appendChild(buildCard(p));
+}
+function closeMenus(except){
+  document.querySelectorAll('.proj-menu').forEach(m => { if(m !== except) m.classList.add('hidden'); });
 }
 
 async function openProject(id){
@@ -3270,10 +3320,22 @@ $('#dashList').addEventListener('click', e => {
   if(!card) return;
   const id = card.dataset.id;
   const btn = e.target.closest('button[data-act]');
-  if(!btn){ openProject(id); return; }
-  if(btn.dataset.act === 'rename') renameProject(id);
-  else deleteProject(id);
+  const act = btn ? btn.dataset.act : 'open';
+  if(act === 'menu'){
+    const menu = card.querySelector('.proj-menu');
+    const willOpen = menu.classList.contains('hidden');
+    closeMenus();
+    menu.classList.toggle('hidden', !willOpen);
+    e.stopPropagation();
+    return;
+  }
+  closeMenus();
+  if(act === 'open') openProject(id);
+  else if(act === 'rename') renameProject(id);
+  else if(act === 'delete') deleteProject(id);
 });
+document.addEventListener('click', e => { if(!e.target.closest('.proj-card')) closeMenus(); });
+$('#dashEmpty').addEventListener('click', e => { if(e.target.closest('[data-act="new"]')) newProject(); });
 $('#btnNewProject').addEventListener('click', newProject);
 $('#dashSearch').addEventListener('input', renderDashboard);
 $('#legacyImport').addEventListener('click', importLegacy);
@@ -3281,51 +3343,122 @@ $('#legacyDismiss').addEventListener('click', markLegacyDone);
 $('#btnBack').addEventListener('click', backToDashboard);
 $('#btnLogout').addEventListener('click', doLogout);
 $('#btnLogoutDash').addEventListener('click', doLogout);
-$('#btnThemeDash').addEventListener('click', toggleTheme);
 
 /* ============================================================
-   TEMA CHIARO / SCURO (condiviso da login ed editor)
+   TEMA: chiaro / scuro / sistema (condiviso da login, dashboard e workspace)
    ============================================================ */
-function toggleTheme(){
-  const root = document.documentElement;
-  const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  root.classList.add('theme-anim');
-  root.setAttribute('data-theme', next);
-  try{ localStorage.setItem('erd-theme', next); }catch(_){}
-  clearTimeout(toggleTheme.timer);
-  toggleTheme.timer = setTimeout(() => root.classList.remove('theme-anim'), 450);
+const THEME_KEY = 'erd-theme-mode';
+const sysDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function currentMode(){ try{ return localStorage.getItem(THEME_KEY) || 'system'; }catch(_){ return 'system'; } }
+function applyThemeMode(mode, persistIt){
+  const dark = mode === 'system' ? !!(sysDark && sysDark.matches) : mode === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  document.querySelectorAll('[data-theme-mode]').forEach(b => b.classList.toggle('on', b.dataset.themeMode === mode));
+  if(persistIt){ try{ localStorage.setItem(THEME_KEY, mode); }catch(_){} }
 }
-$('#btnThemeAuth').addEventListener('click', toggleTheme);
-$('#btnTheme').addEventListener('click', toggleTheme);
+function setThemeMode(mode){
+  const root = document.documentElement;
+  root.classList.add('theme-anim');
+  applyThemeMode(mode, true);
+  clearTimeout(setThemeMode.timer);
+  setThemeMode.timer = setTimeout(() => root.classList.remove('theme-anim'), 450);
+}
+document.querySelectorAll('[data-theme-mode]').forEach(b =>
+  b.addEventListener('click', () => setThemeMode(b.dataset.themeMode)));
+if(sysDark && sysDark.addEventListener){
+  sysDark.addEventListener('change', () => { if(currentMode() === 'system') applyThemeMode('system', false); });
+}
+applyThemeMode(currentMode(), false);
 
 lockEditor(); // stato iniziale: overlay visibile, nessun dato caricato
 </script>
 
 <script type="module">
+  /* ============================================================
+     CONFIGURAZIONE FIREBASE (già compilata con il tuo progetto)
+     Servizi da abilitare nella console Firebase:
+     - Authentication → Sign-in method → Google ed Email/Password
+     - Authentication → Settings → Authorized domains (es. TUO-UTENTE.github.io, localhost)
+     - Firestore Database → modalità di produzione, poi Regole:
+
+       rules_version = '2';
+       service cloud.firestore {
+         match /databases/{database}/documents {
+           match /projects/{projectId} {
+             allow read, update, delete: if request.auth != null
+               && resource.data.ownerId == request.auth.uid;
+             allow create: if request.auth != null
+               && request.resource.data.ownerId == request.auth.uid;
+           }
+           match /users/{uid} {
+             allow read, write: if request.auth != null && request.auth.uid == uid;
+           }
+         }
+       }
+     ============================================================ */
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }
+  import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword,
+           createUserWithEmailAndPassword, onAuthStateChanged, signOut }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, collection, doc, query, where, getDocs, getDoc, setDoc,
-           addDoc, updateDoc, deleteDoc, serverTimestamp }
+           updateDoc, deleteDoc, serverTimestamp }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   const firebaseConfig = {
-  apiKey: "AIzaSyCuKHXYl15p8bW448jj6QNH2eqvTyjKamI",
-  authDomain: "erd-studio-ca3be.firebaseapp.com",
-  projectId: "erd-studio-ca3be",
-  storageBucket: "erd-studio-ca3be.firebasestorage.app",
-  messagingSenderId: "1069512491907",
-  appId: "1:1069512491907:web:dc8fc070265e4050a2acb6"
-};
+    apiKey: "AIzaSyCuKHXYl15p8bW448jj6QNH2eqvTyjKamI",
+    authDomain: "erd-studio-ca3be.firebaseapp.com",
+    projectId: "erd-studio-ca3be",
+    storageBucket: "erd-studio-ca3be.firebasestorage.app",
+    messagingSenderId: "1069512491907",
+    appId: "1:1069512491907:web:dc8fc070265e4050a2acb6"
+  };
 
-  const loginBtn = document.getElementById('btnGoogleLogin');
-  const msg = document.getElementById('authMsg');
+  const $m = id => document.getElementById(id);
+  const loginBtn = $m('btnGoogleLogin'), form = $m('authForm'), emailIn = $m('authEmail'),
+        passIn = $m('authPassword'), submitBtn = $m('authSubmit'), msg = $m('authMsg'),
+        toggle = $m('authToggle'), switchText = $m('authSwitchText'),
+        title = $m('authTitle'), lead = $m('authLead');
   const configured = Object.values(firebaseConfig).every(v => !String(v).startsWith('LA_'));
+  let mode = 'signin';
+
+  const ERRORS = {
+    'auth/invalid-email': 'Indirizzo email non valido.',
+    'auth/missing-password': 'Inserisci la password.',
+    'auth/invalid-credential': 'Email o password non corrette.',
+    'auth/wrong-password': 'Email o password non corrette.',
+    'auth/user-not-found': 'Email o password non corrette.',
+    'auth/email-already-in-use': 'Esiste già un account con questa email.',
+    'auth/weak-password': 'La password deve avere almeno 6 caratteri.',
+    'auth/too-many-requests': 'Troppi tentativi. Riprova tra qualche minuto.',
+    'auth/network-request-failed': 'Connessione assente. Controlla la rete.',
+    'auth/unauthorized-domain': 'Dominio non autorizzato: aggiungilo in Firebase → Authentication → Settings → Authorized domains.',
+    'auth/operation-not-allowed': 'Questo metodo di accesso non è attivo in Firebase (Sign-in method).',
+    'auth/popup-closed-by-user': 'Finestra di accesso chiusa prima del completamento.'
+  };
+  const explain = err => ERRORS[err.code] || ('Accesso non riuscito: ' + (err.code || err.message));
+  const showMsg = t => { msg.textContent = t; msg.style.color = 'var(--danger)'; };
+  const clearMsg = () => { msg.textContent = ''; };
+  function setBusy(busy, label){
+    submitBtn.disabled = busy; loginBtn.disabled = busy; toggle.disabled = busy;
+    submitBtn.textContent = busy ? label : (mode === 'signin' ? 'Accedi' : 'Crea account');
+  }
+  function setMode(m){
+    mode = m;
+    const signin = m === 'signin';
+    title.textContent = signin ? 'Accedi a ERD Studio' : 'Crea il tuo account';
+    lead.textContent = signin ? 'Bentornato. Inserisci le tue credenziali per continuare.'
+                              : 'Registrati per salvare i tuoi diagrammi nel cloud.';
+    switchText.textContent = signin ? 'Non hai un account?' : 'Hai già un account?';
+    toggle.textContent = signin ? 'Registrati' : 'Accedi';
+    passIn.autocomplete = signin ? 'current-password' : 'new-password';
+    submitBtn.textContent = signin ? 'Accedi' : 'Crea account';
+    clearMsg();
+  }
+  toggle.addEventListener('click', () => setMode(mode === 'signin' ? 'signup' : 'signin'));
 
   if(!configured){
-    loginBtn.disabled = true;
-    msg.textContent = 'Firebase non è ancora configurato: sostituisci i valori LA_... nel blocco firebaseConfig.';
-    msg.style.color = 'var(--danger)';
+    loginBtn.disabled = true; submitBtn.disabled = true;
+    showMsg('Firebase non è ancora configurato: sostituisci i valori LA_... nel blocco firebaseConfig.');
   } else {
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
@@ -3375,16 +3508,31 @@ lockEditor(); // stato iniziale: overlay visibile, nessun dato caricato
       logout(){ return signOut(auth); }
     };
 
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      clearMsg();
+      const email = emailIn.value.trim(), pass = passIn.value;
+      if(!email || !pass){ showMsg('Inserisci email e password.'); return; }
+      setBusy(true, mode === 'signin' ? 'Accesso in corso…' : 'Creazione account…');
+      try{
+        if(mode === 'signin') await signInWithEmailAndPassword(auth, email, pass);
+        else await createUserWithEmailAndPassword(auth, email, pass);
+      }catch(err){
+        console.error(err);
+        showMsg(explain(err));
+        setBusy(false);
+      }
+    });
+
     loginBtn.addEventListener('click', async () => {
-      loginBtn.disabled = true;
-      msg.textContent = 'Accesso in corso…';
-      msg.style.color = 'var(--muted)';
+      clearMsg();
+      setBusy(true, 'Accesso in corso…');
       try{
         await signInWithPopup(auth, provider);
       }catch(err){
-        msg.textContent = 'Accesso non riuscito: ' + (err.code || err.message);
-        msg.style.color = 'var(--danger)';
-        loginBtn.disabled = false;
+        console.error(err);
+        showMsg(explain(err));
+        setBusy(false);
       }
     });
 
