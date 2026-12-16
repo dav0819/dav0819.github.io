@@ -290,6 +290,38 @@
   /* Transizione fluida solo durante il cambio tema */
   html.theme-anim, html.theme-anim *{
     transition:background-color .4s ease,color .4s ease,border-color .4s ease,fill .4s ease,stroke .4s ease !important}
+
+  /* ===== Chiavi esterne nel diagramma E-R ===== */
+  :root{--fk:#2563eb}
+  :root[data-theme="dark"]{--fk:#60a5fa}
+  .fk-name{text-decoration:underline;text-decoration-color:var(--fk);text-underline-offset:3px}
+  #svg .fk-tag{fill:var(--fk)}
+
+  /* ===== Tendine contestuali: barra scura, sole icone, tooltip ===== */
+  #selToolbar,#attrToolbar{background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:6px;gap:4px;
+    box-shadow:0 14px 34px -10px rgba(0,0,0,.65)}
+  #selToolbar button,#attrToolbar button{position:relative;min-width:46px;min-height:46px;padding:0;border:none;
+    border-radius:10px;background:transparent;color:#e2e8f0;font-size:21px;line-height:1;
+    display:flex;align-items:center;justify-content:center;box-shadow:none}
+  #selToolbar button:hover,#attrToolbar button:hover{background:#1e293b;color:#fff;border:none}
+  #selToolbar button.active,#attrToolbar button.active{background:#1e3a8a;color:#bfdbfe}
+  #selToolbar button.danger,#attrToolbar button.danger{color:#f87171}
+  #selToolbar button.danger:hover,#attrToolbar button.danger:hover{background:rgba(248,113,113,.16)}
+  #selToolbar .sep,#attrToolbar .sep{width:1px;background:#334155;margin:8px 4px}
+  [data-tip]::after{content:attr(data-tip);position:absolute;top:calc(100% + 8px);left:50%;
+    transform:translateX(-50%) translateY(-4px);background:#020617;color:#f1f5f9;
+    font:500 12px/1.2 system-ui,sans-serif;padding:6px 9px;border-radius:7px;white-space:nowrap;
+    pointer-events:none;opacity:0;transition:opacity .15s ease,transform .15s ease;z-index:10;
+    box-shadow:0 6px 16px rgba(0,0,0,.5)}
+  [data-tip]:hover::after{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  /* ===== Modalità ospite ===== */
+  .guest-badge{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:#92400e;
+    background:#fffbeb;border:1px solid #fde68a;border-radius:999px;padding:4px 10px;white-space:nowrap}
+  :root[data-theme="dark"] .guest-badge{color:#fbbf24;background:#2d2006;border-color:#713f12}
+  .guest-btn{width:100%;margin-top:12px;padding:10px 14px;font-size:14px;font-weight:600;border-radius:10px;
+    background:transparent;border:1px dashed var(--line-strong);color:var(--text)}
+  .guest-btn:hover{border-style:solid;border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 </style>
 </head>
 <body class="locked">
@@ -335,6 +367,7 @@
         <button id="authSubmit" class="primary" type="submit">Accedi</button>
       </form>
       <p id="authMsg"></p>
+      <button id="btnGuest" class="guest-btn" type="button">Continua come ospite</button>
       <p class="auth-switch"><span id="authSwitchText">Non hai un account?</span> <button id="authToggle" type="button">Registrati</button></p>
     </div>
   </section>
@@ -347,6 +380,7 @@
     <span style="font-weight:600">I miei file</span>
     <div class="hspacer"></div>
     <div class="seg" role="group" aria-label="Tema"><button type="button" data-theme-mode="light">Chiaro</button><button type="button" data-theme-mode="dark">Scuro</button><button type="button" data-theme-mode="system">Sistema</button></div>
+    <span class="guest-badge hidden">Modalità Ospite – salvataggio non attivo</span>
     <div class="dash-user">
       <span id="dashUserEmail"></span>
       <button id="btnLogoutDash" type="button">Esci</button>
@@ -400,6 +434,7 @@
   </div>
   <div class="hspacer"></div>
   <div class="seg" role="group" aria-label="Tema"><button type="button" data-theme-mode="light">Chiaro</button><button type="button" data-theme-mode="dark">Scuro</button><button type="button" data-theme-mode="system">Sistema</button></div>
+  <span class="guest-badge hidden">Modalità Ospite – salvataggio non attivo</span>
   <div id="userBox" class="hidden">
     <span id="cloudStatus"></span>
     <span id="userEmail"></span>
@@ -738,7 +773,7 @@ function flushPersist(){
   setCloudStatus('Salvataggio…');
   savingPromise = savingPromise
     .then(() => cloud().save(id, json))
-    .then(() => setCloudStatus('Salvato ✓'),
+    .then(() => setCloudStatus(isGuest ? 'Salvato nella sessione ✓' : 'Salvato ✓'),
           err => { console.error(err); setCloudStatus('Errore di salvataggio'); });
   return savingPromise;
 }
@@ -776,6 +811,121 @@ function isSelected(type, id, attrId){
   return true;
 }
 
+/* ============================================================
+   CHIAVI ESTERNE NEL DIAGRAMMA E-R
+   Le FK derivate sono attributi con a.derived = true e a.src = chiave
+   della relazione che le genera. Vengono ricalcolate a ogni render,
+   con le stesse regole della conversione in modello logico.
+   Le FK inserite a mano hanno solo a.fk = true.
+   ============================================================ */
+function pkOfEntity(e){ return (e && e.attrs || []).filter(a => a.ident); }
+function isJunctionEntity(e){
+  return !!(e && e.isAssociative && (e.connections || []).some(c => getEntity(c.targetId)));
+}
+function computeFkPlan(){
+  const plan = new Map();
+  const add = (hostId, src, ref, pk, ident) => {
+    if(!plan.has(hostId)) plan.set(hostId, []);
+    plan.get(hostId).push({ src, name: pk.name, ident, refEntityId: ref.id, refAttrId: pk.id });
+  };
+  // Associazioni 1:N e 1:1 (la N/1 o il lato della conversione definiscono l'host)
+  for(const a of state.associations){
+    const from = getEntity(a.from), to = getEntity(a.to);
+    if(!from || !to || isJunctionEntity(from) || isJunctionEntity(to)) continue;
+    const fromMax = /[NM]/i.test(a.fromCard || ''), toMax = /[NM]/i.test(a.toCard || '');
+    const fromMin0 = /^0/.test(a.fromCard || ''), toMin0 = /^0/.test(a.toCard || '');
+    let host, ref;
+    if(fromMax && toMax) continue;                        // N:N: la relazione è la giunzione
+    else if(fromMax){ host = from; ref = to; }
+    else if(toMax){ host = to; ref = from; }
+    else if(fromMin0 && !toMin0){ host = to; ref = from; }
+    else if(!fromMin0 && toMin0){ host = from; ref = to; }
+    else { host = from; ref = to; }
+    const base = `a:${a.id}:${a.fromCard}:${a.toCard}`;
+    for(const pk of pkOfEntity(ref)) add(host.id, `${base}:${pk.id}`, ref, pk, false);
+  }
+  // Entità associative: PK dei partecipanti come FK (identificatore se N:N)
+  for(const e of state.entities){
+    if(!isJunctionEntity(e)) continue;
+    const conns = (e.connections || []).filter(c => getEntity(c.targetId) && c.targetId !== e.id);
+    const allMany = conns.length >= 2 && conns.every(c =>
+      /[NM]/i.test(c.cardAtSelf || '') && /[NM]/i.test(c.cardAtTarget || ''));
+    for(const c of conns){
+      const t = getEntity(c.targetId);
+      for(const pk of pkOfEntity(t)) add(e.id, `c:${c.id}:${pk.id}`, t, pk, allMany);
+    }
+  }
+  // Generalizzazioni: le figlie ereditano la PK del padre
+  for(const g of state.generalizations){
+    const parent = getEntity(g.parentId);
+    if(!parent) continue;
+    const pks = pkOfEntity(parent);
+    if(!pks.length) continue;
+    for(const cid of (g.childrenIds || [])){
+      const child = getEntity(cid);
+      if(!child || child.id === parent.id) continue;
+      for(const pk of pks) add(child.id, `g:${g.id}:${child.id}:${pk.id}`, parent, pk, true);
+    }
+  }
+  return plan;
+}
+function uniqueAttrName(e, base, self){
+  let name = base, i = 1;
+  while((e.attrs || []).some(x => x !== self && x.name === name)) name = base + '_' + (i++);
+  return name;
+}
+function syncForeignKeys(){
+  const plan = computeFkPlan();
+  let changed = false;
+  for(const e of state.entities){
+    if(!Array.isArray(e.attrs)) e.attrs = [];
+    if(!Array.isArray(e.hiddenFks)) e.hiddenFks = [];
+    const want = (plan.get(e.id) || []).filter(w => !e.hiddenFks.includes(w.src));
+    const keep = new Set(want.map(w => w.src));
+    const seen = new Set();
+    const before = e.attrs.length;
+    e.attrs = e.attrs.filter(a => {
+      if(!a.derived) return true;
+      if(!keep.has(a.src) || seen.has(a.src)) return false;
+      seen.add(a.src); return true;
+    });
+    if(e.attrs.length !== before) changed = true;
+    for(const w of want){
+      let at = e.attrs.find(a => a.derived && a.src === w.src);
+      if(!at){
+        const pos = findFreeAttrPos(e);
+        at = { id: uid('fk'), name: uniqueAttrName(e, w.name), ident: w.ident, fk: true, derived: true,
+               src: w.src, refEntityId: w.refEntityId, refAttrId: w.refAttrId, dx: pos.dx, dy: pos.dy };
+        e.attrs.push(at); changed = true;
+      }else{
+        if(at.ident !== w.ident){ at.ident = w.ident; changed = true; }
+        if(at.refEntityId !== w.refEntityId){ at.refEntityId = w.refEntityId; changed = true; }
+        if(!at.userNamed){
+          const n = uniqueAttrName(e, w.name, at);
+          if(at.name !== n){ at.name = n; changed = true; }
+        }
+      }
+    }
+  }
+  return changed;
+}
+function removeAttr(owner, attr){
+  if(attr.derived){
+    if(!Array.isArray(owner.hiddenFks)) owner.hiddenFks = [];
+    if(!owner.hiddenFks.includes(attr.src)) owner.hiddenFks.push(attr.src);
+  }
+  owner.attrs = (owner.attrs || []).filter(x => x.id !== attr.id);
+}
+function attrLabelHtml(a){
+  let tag = '';
+  if(a.fk){
+    const ref = a.derived ? getEntity(a.refEntityId) : null;
+    const txt = ref ? 'FK→' + ref.name : 'FK';
+    tag = `<tspan class="fk-tag" dx="7" font-size="9" font-weight="700">${esc(txt)}</tspan>`;
+  }
+  return `<tspan class="${a.fk ? 'fk-name' : ''}">${esc(a.name)}</tspan>${tag}`;
+}
+
 function renderEntity(e){
   const {w,h} = entitySize(e);
   const cx = e.x + w/2, cy = e.y + h/2;
@@ -806,7 +956,7 @@ function renderEntity(e){
         data-type="attr-dot" data-owner-type="entity" data-owner-id="${e.id}" data-attr-id="${a.id}"/>
       <text x="${tx}" y="${ty}" text-anchor="${anchor}" fill="#1f2328" font-size="12"
         font-family="system-ui,sans-serif" class="editable-text"
-        data-type="attr-label" data-owner-type="entity" data-owner-id="${e.id}" data-attr-id="${a.id}">${esc(a.name)}</text>
+        data-type="attr-label" data-owner-type="entity" data-owner-id="${e.id}" data-attr-id="${a.id}">${attrLabelHtml(a)}</text>
     </g>`;
   });
 
@@ -904,7 +1054,7 @@ function renderAssoc(a){
         data-type="attr-dot" data-owner-type="assoc" data-owner-id="${a.id}" data-attr-id="${at.id}"/>
       <text x="${tx}" y="${ty}" text-anchor="${anchor}" fill="#1f2328" font-size="12"
         font-family="system-ui,sans-serif" class="editable-text"
-        data-type="attr-label" data-owner-type="assoc" data-owner-id="${a.id}" data-attr-id="${at.id}">${esc(at.name)}</text>
+        data-type="attr-label" data-owner-type="assoc" data-owner-id="${a.id}" data-attr-id="${at.id}">${attrLabelHtml(at)}</text>
     </g>`;
   });
 
@@ -1002,6 +1152,7 @@ function renderCanvas(){
 }
 
 function renderAll(){
+  syncForeignKeys();
   renderCanvas();
   applyView();
   updateHint();
@@ -1042,53 +1193,45 @@ function updateSelToolbar(){
     selToolbar.style.display = 'none';
     return;
   }
+  const B = (act, icon, tip, cls = '') =>
+    `<button data-act="${act}" class="${cls}" data-tip="${tip}" aria-label="${tip}">${icon}</button>`;
+  const SEP = '<span class="sep"></span>';
   if(s.type === 'entity'){
     const e = getEntity(s.id);
-    if(!e){ selToolbar.style.display='none'; return; }
-    const {w,h} = entitySize(e);
-    let html = `
-      <button data-act="addAttr" title="+○ Aggiungi attributo normale">+○</button>
-      <button data-act="addIdAttr" title="+● Aggiungi attributo identificatore">+●</button>
-      <button data-act="addAssoc" title="+◇ Crea associazione">+◇</button>`;
+    if(!e){ selToolbar.style.display = 'none'; return; }
+    const { w } = entitySize(e);
+    let html = B('addAttr', '+○', 'Aggiungi attributo semplice')
+             + B('addIdAttr', '+●', 'Aggiungi chiave primaria')
+             + B('addAssoc', '+◇', 'Aggiungi associazione');
     if(e.isAssociative){
-      html += `<button data-act="addConn" title="+→ Collega a un'altra entità">+→</button>`;
-      html += `<button data-act="toAssoc" title="Trasforma in associazione">◇</button>`;
+      html += B('addConn', '+→', 'Collega entità') + B('toAssoc', '◇', 'Trasforma in associazione');
     }else{
-      html += `<button data-act="toAssocEntity" title="Trasforma in entità associativa">▣</button>`;
+      html += B('toAssocEntity', '▣', 'Trasforma in entità associativa');
     }
-    html += `<span class="sep"></span>
-      <button data-act="dup" title="⧉ Duplica elemento (Ctrl+D)">⧉</button>
-      <button data-act="del" class="danger" title="🗑 Elimina elemento (Del)">🗑</button>`;
+    html += SEP + B('dup', '⧉', 'Duplica') + B('del', '🗑', 'Elimina', 'danger');
     selToolbar.innerHTML = html;
     const p = worldToScreen(e.x + w/2, e.y);
     positionToolbar(selToolbar, p.x, p.y, true);
   }else if(s.type === 'assoc'){
     const a = getAssoc(s.id);
-    if(!a){ selToolbar.style.display='none'; return; }
+    if(!a){ selToolbar.style.display = 'none'; return; }
     const g = assocGeom(a);
-    if(!g){ selToolbar.style.display='none'; return; }
-    selToolbar.innerHTML = `
-      <button data-act="addAttr" title="+○ Aggiungi attributo">+○</button>
-      <button data-act="toggleRoute" title="Cambia tipo di collegamento (diretto/ortogonale)">⇄</button>
-      <button data-act="toAssocEntity" title="Trasforma in entità associativa">▣</button>
-      <button data-act="dup" title="⧉ Duplica associazione">⧉</button>
-      <span class="sep"></span>
-      <button data-act="del" class="danger" title="🗑 Elimina associazione">🗑</button>
-    `;
+    if(!g){ selToolbar.style.display = 'none'; return; }
+    selToolbar.innerHTML = B('addAttr', '+○', 'Aggiungi attributo semplice')
+      + B('toggleRoute', '⇄', 'Cambia tipo di collegamento')
+      + B('toAssocEntity', '▣', 'Trasforma in entità associativa')
+      + SEP + B('dup', '⧉', 'Duplica') + SEP + B('del', '🗑', 'Elimina', 'danger');
     const p = worldToScreen(g.c.x, g.c.y - g.halfH * state.view.k);
     positionToolbar(selToolbar, p.x, p.y, true);
   }else if(s.type === 'generalization'){
     const g = getGeneralization(s.id);
-    if(!g){ selToolbar.style.display='none'; return; }
+    if(!g){ selToolbar.style.display = 'none'; return; }
     const info = generalizationHub(g);
-    if(!info){ selToolbar.style.display='none'; return; }
+    if(!info){ selToolbar.style.display = 'none'; return; }
     const p = worldToScreen(info.x, info.y);
-    selToolbar.innerHTML = `
-      <button data-act="genType" title="Tipo generalizzazione">${g.type === 'total' ? 'T' : 'P'}</button>
-      <button data-act="genOverlap" title="Sovrapposizione">${g.overlap === 'exclusive' ? 'E' : 'S'}</button>
-      <span class="sep"></span>
-      <button data-act="del" class="danger" title="🗑 Elimina generalizzazione">🗑</button>
-    `;
+    selToolbar.innerHTML = B('genType', g.type === 'total' ? 'T' : 'P', 'Tipo generalizzazione: totale/parziale')
+      + B('genOverlap', g.overlap === 'exclusive' ? 'E' : 'S', 'Generalizzazione: esclusiva/sovrapposta')
+      + SEP + B('del', '🗑', 'Elimina', 'danger');
     positionToolbar(selToolbar, p.x, p.y - 20, true);
   }
 }
@@ -1099,33 +1242,25 @@ function updateAttrToolbar(){
     attrToolbar.style.display = 'none';
     return;
   }
-  let anchorX, anchorY, isIdent = false;
-  const isEntityAttr = s.type === 'entityAttr';
-  if(isEntityAttr){
-    const e = getEntity(s.id);
-    const a = e?.attrs?.find(x => x.id === s.attrId);
-    if(!e || !a){ attrToolbar.style.display='none'; return; }
-    const p = attrAbs(e, a);
-    const sp = worldToScreen(p.x, p.y);
-    anchorX = sp.x; anchorY = sp.y;
-    isIdent = !!a.ident;
-  }else{
-    const a = getAssoc(s.id);
-    const at = a?.attrs?.find(x => x.id === s.attrId);
-    if(!a || !at){ attrToolbar.style.display='none'; return; }
-    const p = assocAttrAbs(a, at);
-    const sp = worldToScreen(p.x, p.y);
-    anchorX = sp.x; anchorY = sp.y;
-    isIdent = !!at.ident;
+  const isEnt = s.type === 'entityAttr';
+  const owner = isEnt ? getEntity(s.id) : getAssoc(s.id);
+  const attr = owner?.attrs?.find(x => x.id === s.attrId);
+  if(!owner || !attr){ attrToolbar.style.display = 'none'; return; }
+  const p = isEnt ? attrAbs(owner, attr) : assocAttrAbs(owner, attr);
+  const sp = worldToScreen(p.x, p.y);
+  const B = (act, icon, tip, cls = '') =>
+    `<button data-act="${act}" class="${cls}" data-tip="${tip}" aria-label="${tip}">${icon}</button>`;
+  let html = B('rename', '✎', 'Modifica nome attributo');
+  if(isEnt && !attr.derived){
+    html += B('toggleIdent', attr.ident ? '○' : '●', attr.ident ? 'Attributo semplice' : 'Aggiungi chiave primaria');
   }
-  attrToolbar.innerHTML = `
-    <button data-act="rename" title="✏️ Rinomina attributo">✏️</button>
-    ${isEntityAttr ? `<button data-act="toggleIdent" title="${isIdent ? '○ Rendi attributo normale' : '● Rendi attributo identificatore'}">${isIdent ? '○' : '●'}</button>` : ''}
-    <button data-act="dup" title="⧉ Duplica attributo">⧉</button>
-    <span class="sep"></span>
-    <button data-act="del" class="danger" title="🗑 Elimina attributo">🗑</button>
-  `;
-  positionAttrToolbar(anchorX, anchorY);
+  if(!attr.derived){
+    html += B('toggleFk', '🔑', attr.fk ? 'Rimuovi stato di chiave esterna' : 'Segna come chiave esterna (FK)', attr.fk ? 'active' : '');
+    html += B('dup', '⧉', 'Duplica');
+  }
+  html += '<span class="sep"></span>' + B('del', '🗑', attr.derived ? 'Elimina chiave esterna' : 'Elimina', 'danger');
+  attrToolbar.innerHTML = html;
+  positionAttrToolbar(sp.x, sp.y);
 }
 
 selToolbar.addEventListener('click', ev => {
@@ -1193,25 +1328,22 @@ attrToolbar.addEventListener('click', ev => {
   if(!btn || !state.selection) return;
   const act = btn.dataset.act;
   const s = state.selection;
-  if(act === 'del'){ deleteSelection(); return; }
+  const owner = s.type === 'entityAttr' ? getEntity(s.id) : getAssoc(s.id);
+  const attr = owner?.attrs?.find(x => x.id === s.attrId);
+  if(!owner || !attr) return;
+  if(act === 'del'){
+    pushEdit(); removeAttr(owner, attr); state.selection = null; renderAll(); persist(); return;
+  }
   if(act === 'dup'){ duplicateAttr(); return; }
   if(act === 'rename'){
-    if(s.type === 'entityAttr'){
-      const e = getEntity(s.id);
-      const a = e?.attrs?.find(x => x.id === s.attrId);
-      if(e && a) startAttrEdit(e, a);
-    }else{
-      const a = getAssoc(s.id);
-      const at = a?.attrs?.find(x => x.id === s.attrId);
-      if(a && at) startAssocAttrEdit(a, at);
-    }
+    if(s.type === 'entityAttr') startAttrEdit(owner, attr); else startAssocAttrEdit(owner, attr);
+    return;
   }
-  if(act === 'toggleIdent'){
-    if(s.type === 'entityAttr'){
-      const e = getEntity(s.id);
-      const a = e?.attrs?.find(x => x.id === s.attrId);
-      if(e && a){ pushEdit(); a.ident = !a.ident; renderAll(); persist(); }
-    }
+  if(act === 'toggleIdent' && s.type === 'entityAttr'){
+    pushEdit(); attr.ident = !attr.ident; renderAll(); persist(); return;
+  }
+  if(act === 'toggleFk'){
+    pushEdit(); attr.fk = !attr.fk; renderAll(); persist();
   }
 });
 
@@ -1287,7 +1419,7 @@ function startEntityEdit(e){
 }
 function startAttrEdit(e, a){
   const el = world.querySelector(`[data-type="attr-label"][data-owner-type="entity"][data-owner-id="${e.id}"][data-attr-id="${a.id}"]`);
-  if(el) startLabelEdit(el, a.name, v => { pushEdit(); a.name = v; renderAll(); persist(); });
+  if(el) startLabelEdit(el, a.name, v => { pushEdit(); a.name = v; if(a.derived) a.userNamed = true; renderAll(); persist(); });
 }
 function startAssocAttrEdit(a, at){
   const el = world.querySelector(`[data-type="attr-label"][data-owner-type="assoc"][data-owner-id="${a.id}"][data-attr-id="${at.id}"]`);
@@ -1393,33 +1525,31 @@ function openContextMenu(x, y, items){
 function openAttrContextMenu(ev, ownerType, ownerId, attrId){
   ev.preventDefault();
   const isEntity = ownerType === 'entity';
-  let owner, attr;
-  if(isEntity){
-    owner = getEntity(ownerId);
-    attr = owner?.attrs?.find(x => x.id === attrId);
-  }else{
-    owner = getAssoc(ownerId);
-    attr = owner?.attrs?.find(x => x.id === attrId);
-  }
+  const owner = isEntity ? getEntity(ownerId) : getAssoc(ownerId);
+  const attr = owner?.attrs?.find(x => x.id === attrId);
   if(!owner || !attr) return;
-  openContextMenu(ev.clientX, ev.clientY, [
-    { label:'✏️ Rinomina', onClick:() => {
-        if(isEntity) startAttrEdit(owner, attr);
-        else startAssocAttrEdit(owner, attr);
-      } },
-    ...(isEntity ? [
-      { label:'○ Attributo normale', onClick:() => { pushEdit(); attr.ident = false; renderAll(); persist(); } },
-      { label:'● Attributo identificatore', onClick:() => { pushEdit(); attr.ident = true; renderAll(); persist(); } }
-    ] : []),
-    { label:'⧉ Duplica', onClick:() => { duplicateAttrById(ownerType, ownerId, attrId); } },
-    { type:'sep' },
-    { label:'🗑 Elimina attributo', cls:'danger', onClick:() => {
-        pushEdit();
-        owner.attrs = owner.attrs.filter(x => x.id !== attrId);
-        if(state.selection && state.selection.attrId === attrId) state.selection = null;
-        renderAll(); persist();
+  const items = [
+    { label:'✎ Modifica nome', onClick:() => {
+        if(isEntity) startAttrEdit(owner, attr); else startAssocAttrEdit(owner, attr);
       } }
-  ]);
+  ];
+  if(isEntity && !attr.derived){
+    items.push({ label:'○ Attributo semplice', onClick:() => { pushEdit(); attr.ident = false; renderAll(); persist(); } });
+    items.push({ label:'● Chiave primaria', onClick:() => { pushEdit(); attr.ident = true; renderAll(); persist(); } });
+  }
+  if(!attr.derived){
+    items.push({ label: attr.fk ? '🔑 Rimuovi stato FK' : '🔑 Segna come chiave esterna (FK)',
+      onClick:() => { pushEdit(); attr.fk = !attr.fk; renderAll(); persist(); } });
+    items.push({ label:'⧉ Duplica', onClick:() => { duplicateAttrById(ownerType, ownerId, attrId); } });
+  }
+  items.push({ type:'sep' });
+  items.push({ label: attr.derived ? '🗑 Elimina chiave esterna' : '🗑 Elimina attributo', cls:'danger', onClick:() => {
+      pushEdit();
+      removeAttr(owner, attr);
+      if(state.selection && state.selection.attrId === attrId) state.selection = null;
+      renderAll(); persist();
+    } });
+  openContextMenu(ev.clientX, ev.clientY, items);
 }
 function closeAllFloating(){
   cardPopover.style.display = 'none';
@@ -1450,7 +1580,7 @@ function deleteSelection(){
     state.generalizations = state.generalizations.filter(g => g.id !== s.id);
   }else if(s.type === 'entityAttr'){
     const e = getEntity(s.id);
-    if(e) e.attrs = (e.attrs||[]).filter(x => x.id !== s.attrId);
+    if(e){ const at = (e.attrs||[]).find(x => x.id === s.attrId); if(at) removeAttr(e, at); }
   }else if(s.type === 'assocAttr'){
     const a = getAssoc(s.id);
     if(a) a.attrs = (a.attrs||[]).filter(x => x.id !== s.attrId);
@@ -2174,19 +2304,20 @@ function ensureUniqueColumn(table, baseName, type, isPk, isFk, nullable){
   return name;
 }
 
+function realAttrs(e){ return (e.attrs || []).filter(a => !a.derived); }
 function convertToRelational(){
   const tables = [], fks = [], notes = [];
 
   // Entità normali (esclusi assoc entities che verranno gestiti in modo specifico)
   for(const e of state.entities){
     if(e.isAssociative && (e.connections||[]).length > 0) continue;
-    const attrs = e.attrs || [];
+    const attrs = realAttrs(e);
     const pk = attrs.filter(a => a.ident);
     const other = attrs.filter(a => !a.ident);
     const tableName = normalizeTableName(e.tableName || pluralize(e.name));
     const cols = [
       ...pk.map(a => ({ name: a.name, type: a.type || 'INT', pk: true, fk: false, nullable: false })),
-      ...other.map(a => ({ name: a.name, type: a.type || 'VARCHAR(255)', pk: false, fk: false, nullable: true }))
+      ...other.map(a => ({ name: a.name, type: a.type || 'VARCHAR(255)', pk: false, fk: !!a.fk, nullable: true }))
     ];
     tables.push({
       name: tableName, entityId: e.id,
@@ -2288,7 +2419,7 @@ function convertToRelational(){
           fks.push({ table: tblName, columns: [colName], refTable: t.tbl.name, refColumns: [pk.name] });
         }
       }
-      for(const at of (e.attrs || [])){
+      for(const at of realAttrs(e)){
         ensureUniqueColumn(newTable, at.name, at.type || 'VARCHAR(255)', false, false, true);
       }
       tables.push(newTable);
@@ -2296,8 +2427,8 @@ function convertToRelational(){
     }else if(conns.length === 1){
       // 1 connessione: trattala come entità con FK verso il target
       const t = targets[0];
-      const pkAttrs = (e.attrs||[]).filter(a => a.ident);
-      const otherAttrs = (e.attrs||[]).filter(a => !a.ident);
+      const pkAttrs = realAttrs(e).filter(a => a.ident);
+      const otherAttrs = realAttrs(e).filter(a => !a.ident);
       const cols = [
         ...pkAttrs.map(a => ({ name: a.name, type: a.type || 'INT', pk: true, fk: false, nullable: false })),
         ...otherAttrs.map(a => ({ name: a.name, type: a.type || 'VARCHAR(255)', pk: false, fk: false, nullable: true }))
@@ -2313,12 +2444,12 @@ function convertToRelational(){
       notes.push(`Entità associativa ${e.name}: FK in ${tblName} verso ${t.tbl.name}.`);
     }else{
       // Configurazione complessa: crea tabella con proprio PK + FK verso tutti i target
-      const pkAttrs = (e.attrs||[]).filter(a => a.ident);
+      const pkAttrs = realAttrs(e).filter(a => a.ident);
       if(pkAttrs.length){
         newTable.columns = pkAttrs.map(a => ({ name: a.name, type: a.type || 'INT', pk: true, fk: false, nullable: false }));
         newTable.pkNames = pkAttrs.map(a => a.name);
       }
-      for(const at of (e.attrs||[]).filter(a => !a.ident)){
+      for(const at of realAttrs(e).filter(a => !a.ident)){
         ensureUniqueColumn(newTable, at.name, at.type || 'VARCHAR(255)', false, false, true);
       }
       for(const t of targets){
@@ -2617,7 +2748,7 @@ function showSQL(){
 function validate(){
   const issues = [];
   for(const e of state.entities){
-    const attrs = e.attrs || [];
+    const attrs = realAttrs(e);
     if(!attrs.some(a => a.ident) && !e.isAssociative){
       issues.push({ level:'warn', msg:`L’entità “${e.name}” non ha un identificatore.` });
     }
@@ -2867,7 +2998,10 @@ $('#btnNew').addEventListener('click', () => {
   setMode('select');
   renderAll(); persist();
 });
-$('#btnSave').addEventListener('click', () => flushPersist());
+$('#btnSave').addEventListener('click', () => {
+  flushPersist();
+  if(isGuest) alert('Modalità Ospite: il diagramma è salvato solo nella sessione del browser, non nel cloud.');
+});
 $('#btnLoad').addEventListener('click', () => fileInput.click());
 $('#btnUndo').addEventListener('click', () => history.undo());
 $('#btnRedo').addEventListener('click', () => history.redo());
@@ -3074,9 +3208,36 @@ let dashCache = [];
 let pendingLegacy = null;
 const LEGACY_KEY = 'erd-studio-pro-v4';
 
+/* ============================================================
+   ARCHIVIO: account Firebase oppure sessione ospite (solo sessionStorage)
+   La modalità ospite non legge né scrive mai Firebase/Firestore.
+   ============================================================ */
+const GUEST_KEY = 'erd-guest-projects';
+let isGuest = false;
+const guestStore = {
+  read(){ try{ return JSON.parse(sessionStorage.getItem(GUEST_KEY) || '{}'); }catch(_){ return {}; } },
+  write(db){ try{ sessionStorage.setItem(GUEST_KEY, JSON.stringify(db)); }catch(_){} },
+  async list(){ return Object.values(this.read()).map(p => ({ id: p.id, name: p.name, data: p.data, updatedMs: p.updatedMs })); },
+  async get(id){ const p = this.read()[id]; if(!p) throw new Error('progetto non trovato'); return { name: p.name, data: p.data }; },
+  async create(uid, name, json){
+    const db = this.read();
+    const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    db[id] = { id, name, data: json, updatedMs: Date.now() };
+    this.write(db); return id;
+  },
+  async save(id, json){ const db = this.read(); if(db[id]){ db[id].data = json; db[id].updatedMs = Date.now(); this.write(db); } },
+  async rename(id, name){ const db = this.read(); if(db[id]){ db[id].name = name; db[id].updatedMs = Date.now(); this.write(db); } },
+  async remove(id){ const db = this.read(); delete db[id]; this.write(db); },
+  async legacy(){ return null; },
+  async logout(){ try{ sessionStorage.removeItem(GUEST_KEY); }catch(_){} }
+};
 function cloud(){
+  if(isGuest) return guestStore;
   if(!window.erdCloud) throw new Error('Firebase non è configurato');
   return window.erdCloud;
+}
+function refreshGuestBadge(){
+  document.querySelectorAll('.guest-badge').forEach(el => el.classList.toggle('hidden', !isGuest));
 }
 function setAuthMsg(t, isErr){
   const el = $('#authMsg'); el.textContent = t;
@@ -3105,6 +3266,7 @@ function fmtDate(ms){
 
 function lockEditor(){
   appReady = false; cloudReady = false; currentUser = null; currentProjectId = null;
+  isGuest = false; refreshGuestBadge();
   clearTimeout(cloudTimer); cloudTimer = null;
   $('#userBox').classList.add('hidden');
   $('#btnGoogleLogin').disabled = false;
@@ -3114,6 +3276,7 @@ function lockEditor(){
 }
 function startSession(user){
   if(currentUser) return;
+  isGuest = false; refreshGuestBadge();
   currentUser = { uid: user.uid, email: user.email || '' };
   const label = user.email || user.displayName || '';
   $('#userEmail').textContent = label;
@@ -3271,6 +3434,14 @@ async function backToDashboard(){
   showDashboard();
 }
 async function doLogout(){
+  if(isGuest){
+    let n = 0;
+    try{ n = (await guestStore.list()).length; }catch(_){}
+    if(n && !confirm('Uscendo dalla Modalità Ospite i progetti della sessione verranno eliminati. Continuare?')) return;
+    await guestStore.logout();
+    location.reload();
+    return;
+  }
   try{ await flushPersist(); await savingPromise; }catch(_){}
   try{ await cloud().logout(); }catch(_){}
   location.reload();
@@ -3278,6 +3449,7 @@ async function doLogout(){
 
 // Import di diagrammi di versioni precedenti (localStorage o vecchio documento users/{uid})
 async function checkLegacy(){
+  if(isGuest){ $('#legacyBar').classList.add('hidden'); return; }
   $('#legacyBar').classList.add('hidden');
   pendingLegacy = null;
   const flag = 'erd-legacy-done-' + currentUser.uid;
@@ -3311,6 +3483,16 @@ function markLegacyDone(){
   pendingLegacy = null;
 }
 
+function startGuest(){
+  isGuest = true;
+  currentUser = { uid: 'guest', email: '' };
+  $('#userEmail').textContent = 'Ospite';
+  $('#dashUserEmail').textContent = 'Ospite';
+  $('#userBox').classList.remove('hidden');
+  refreshGuestBadge();
+  showDashboard();
+}
+$('#btnGuest').addEventListener('click', startGuest);
 window.addEventListener('erd-login', e => startSession(e.detail.user));
 window.addEventListener('erd-logout', lockEditor);
 window.addEventListener('beforeunload', () => { if(cloudTimer) flushPersist(); });
