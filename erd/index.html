@@ -322,6 +322,17 @@
   .guest-btn{width:100%;margin-top:12px;padding:10px 14px;font-size:14px;font-weight:600;border-radius:10px;
     background:transparent;border:1px dashed var(--line-strong);color:var(--text)}
   .guest-btn:hover{border-style:solid;border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+  /* ===== Righelli ===== */
+  #rulerCorner{position:absolute;top:0;left:0;width:22px;height:22px;background:var(--panel);
+    border-right:1px solid var(--line);border-bottom:1px solid var(--line);z-index:6;pointer-events:none}
+  .ruler{position:absolute;pointer-events:none;z-index:5;background:var(--panel);overflow:hidden}
+  #rulerX{top:0;left:0;right:0;height:22px;border-bottom:1px solid var(--line)}
+  #rulerY{top:0;left:0;bottom:0;width:22px;border-right:1px solid var(--line)}
+  .ruler svg{width:100%;height:100%;display:block}
+  .rk{stroke:var(--line-strong);stroke-width:1}
+  .rt{fill:var(--muted);font:10px ui-monospace,monospace}
+  .rc{stroke:var(--accent);stroke-width:1}
 </style>
 </head>
 <body class="locked">
@@ -484,6 +495,9 @@
 
   <section id="canvasWrap">
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"><g id="world"></g></svg>
+    <div id="rulerCorner"></div>
+    <div class="ruler" id="rulerX"><svg></svg></div>
+    <div class="ruler" id="rulerY"><svg></svg></div>
     <div id="hint">Seleziona uno strumento o trascina un elemento.</div>
   </section>
 </main>
@@ -801,6 +815,7 @@ function decodeERD(text){
 function applyView(){
   world.setAttribute('transform',
     `translate(${state.view.x},${state.view.y}) scale(${state.view.k})`);
+  renderRulers();
 }
 function isSelected(type, id, attrId){
   const s = state.selection;
@@ -826,7 +841,7 @@ function computeFkPlan(){
   const plan = new Map();
   const add = (hostId, src, ref, pk, ident) => {
     if(!plan.has(hostId)) plan.set(hostId, []);
-    plan.get(hostId).push({ src, name: pk.name, ident, refEntityId: ref.id, refAttrId: pk.id });
+    plan.get(hostId).push({ src, via: src.split(':').slice(0, 2).join(':'), name: pk.name, ident, refEntityId: ref.id, refAttrId: pk.id });
   };
   // Associazioni 1:N e 1:1 (la N/1 o il lato della conversione definiscono l'host)
   for(const a of state.associations){
@@ -926,6 +941,56 @@ function attrLabelHtml(a){
   return `<tspan class="${a.fk ? 'fk-name' : ''}">${esc(a.name)}</tspan>${tag}`;
 }
 
+/* ============================================================
+   CHIAVI ESTERNE: solo modello logico/SQL. Nel diagramma E-R non
+   compaiono attributi automatici; si rimuovono quelli dei progetti vecchi.
+   ============================================================ */
+function cleanDerivedAttrs(){
+  for(const e of state.entities){
+    if(Array.isArray(e.attrs) && e.attrs.some(a => a.derived)) e.attrs = e.attrs.filter(a => !a.derived);
+  }
+}
+// Chiavi "via|host" dei collegamenti che generano una FK nell'entità host
+function fkHostKeys(){
+  const set = new Set();
+  for(const [hostId, list] of computeFkPlan()) for(const w of list) set.add(w.via + '|' + hostId);
+  return set;
+}
+let fkKeys = new Set();
+
+/* ============================================================
+   DOPPIA LINEA: collegamento che genera/contribuisce a una FK
+   La seconda linea è parallela e più in alto (normale verso l'alto),
+   e tocca esattamente le cornici tramite intersezione raggio/forma.
+   ============================================================ */
+const DUAL_OFF = 4;
+function boundaryAlong(shape, sx, sy, ddx, ddy){
+  if(shape.kind === 'point') return { x: sx, y: sy };
+  const ins = shape.kind === 'rect'
+    ? (x, y) => Math.max(Math.abs(x - shape.cx) / (shape.w/2), Math.abs(y - shape.cy) / (shape.h/2)) <= 1
+    : (x, y) => Math.abs(x - shape.cx) / shape.hw + Math.abs(y - shape.cy) / shape.hh <= 1;
+  let lo = 0, hi = 4000;
+  for(let i = 0; i < 60; i++){
+    const mid = (lo + hi) / 2;
+    if(ins(sx + ddx*mid, sy + ddy*mid)) lo = mid; else hi = mid;
+  }
+  return { x: sx + ddx*lo, y: sy + ddy*lo };
+}
+function dualLine(c1, s1, c2, s2, off){
+  const dx = c2.x - c1.x, dy = c2.y - c1.y, len = Math.hypot(dx, dy) || 1;
+  let nx = -dy/len, ny = dx/len;
+  if(ny > 1e-9 || (Math.abs(ny) <= 1e-9 && nx > 0)){ nx = -nx; ny = -ny; }   // verso l'alto
+  const ox = nx*off, oy = ny*off;
+  const p1x = c1.x + ox, p1y = c1.y + oy, p2x = c2.x + ox, p2y = c2.y + oy;
+  const ddx = p2x - p1x, ddy = p2y - p1y;
+  const a = boundaryAlong({ ...s1, cx: c1.x, cy: c1.y }, p1x, p1y, ddx, ddy);
+  const b = boundaryAlong({ ...s2, cx: c2.x, cy: c2.y }, p2x, p2y, -ddx, -ddy);
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+}
+function dualTag(L){
+  return `<line x1="${L.x1}" y1="${L.y1}" x2="${L.x2}" y2="${L.y2}" stroke="#1f2328" stroke-width="1.5" pointer-events="none"/>`;
+}
+
 function renderEntity(e){
   const {w,h} = entitySize(e);
   const cx = e.x + w/2, cy = e.y + h/2;
@@ -995,10 +1060,12 @@ function renderConnectionsOf(e){
     const sc = entitySize(e), st = entitySize(target);
     const ce = entityCenter(e), ct = entityCenter(target);
     const p1 = rectBoundaryPoint(ce.x, ce.y, sc.w, sc.h, ct.x, ct.y);
+    const dualKey = fkKeys.has(`c:${c.id}|${e.id}`);
     const p2 = rectBoundaryPoint(ct.x, ct.y, st.w, st.h, ce.x, ce.y);
     const card1 = cardPoint(p1, p2, ce);
     const card2 = cardPoint(p2, p1, ct);
     const targetLabel = /[NM]/i.test(c.cardAtTarget) ? 'N' : '1';
+    if(dualKey) out += dualTag(dualLine(ce, { kind:'rect', w:sc.w, h:sc.h }, ct, { kind:'rect', w:st.w, h:st.h }, DUAL_OFF));
     out += `<g class="conn-group">
       <line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}"
         stroke="#1f2328" stroke-width="1.5" pointer-events="none"/>
@@ -1058,7 +1125,13 @@ function renderAssoc(a){
     </g>`;
   });
 
+  const rectF = { kind:'rect', w:s1.w, h:s1.h }, rectT = { kind:'rect', w:s2.w, h:s2.h };
+  const diam = { kind:'diamond', hw:halfW, hh:halfH };
+  let dual = '';
+  if(a.identifying || fkKeys.has(`a:${a.id}|${from.id}`)) dual += dualTag(dualLine(c1, rectF, c, diam, DUAL_OFF));
+  if(a.identifying || fkKeys.has(`a:${a.id}|${to.id}`))   dual += dualTag(dualLine(c2, rectT, c, diam, DUAL_OFF));
   return `<g class="assoc-group">
+    ${dual}
     <line x1="${start1.x}" y1="${start1.y}" x2="${end1.x}" y2="${end1.y}"
       stroke="#1f2328" stroke-width="1.5" pointer-events="none"/>
     <line x1="${start2.x}" y1="${start2.y}" x2="${end2.x}" y2="${end2.y}"
@@ -1106,26 +1179,25 @@ function renderGeneralization(g){
   const ux = dx/len, uy = dy/len;
   const pxp = -uy, pyp = ux;
   const triH = 12;
-  const baseCX = hubX - ux * triH;
-  const baseCY = hubY - uy * triH;
-  const baseLX = baseCX + pxp * triH * 0.7;
-  const baseLY = baseCY + pyp * triH * 0.7;
-  const baseRX = baseCX - pxp * triH * 0.7;
-  const baseRY = baseCY - pyp * triH * 0.7;
+  // Triangolo invertito: apice verso il padre, base appoggiata sull'hub (verso le figlie)
+  const apX = hubX - ux * triH, apY = hubY - uy * triH;
+  const baseLX = hubX + pxp * triH * 0.7, baseLY = hubY + pyp * triH * 0.7;
+  const baseRX = hubX - pxp * triH * 0.7, baseRY = hubY - pyp * triH * 0.7;
 
   let out = '';
-  out += `<line x1="${pEdge.x}" y1="${pEdge.y}" x2="${baseCX}" y2="${baseCY}"
+  out += `<line x1="${pEdge.x}" y1="${pEdge.y}" x2="${apX}" y2="${apY}"
     stroke="${stroke}" stroke-width="${sw}" pointer-events="none"/>`;
 
   for(const child of children){
     const cc = entityCenter(child);
     const sC = entitySize(child);
     const cEdge = rectBoundaryPoint(cc.x, cc.y, sC.w, sC.h, hubX, hubY);
+    if(fkKeys.has(`g:${g.id}|${child.id}`)) out += dualTag(dualLine(cc, { kind:'rect', w:sC.w, h:sC.h }, { x:hubX, y:hubY }, { kind:'point' }, DUAL_OFF));
     out += `<line x1="${hubX}" y1="${hubY}" x2="${cEdge.x}" y2="${cEdge.y}"
       stroke="${stroke}" stroke-width="${sw}" pointer-events="none"/>`;
   }
 
-  out += `<polygon points="${hubX},${hubY} ${baseLX},${baseLY} ${baseRX},${baseRY}"
+  out += `<polygon points="${apX},${apY} ${baseLX},${baseLY} ${baseRX},${baseRY}"
     fill="#fff" stroke="${stroke}" stroke-width="${sw}"
     class="generalization-hit" data-type="gen-body" data-id="${g.id}"/>`;
 
@@ -1139,6 +1211,7 @@ function renderGeneralization(g){
 }
 
 function renderCanvas(){
+  fkKeys = fkHostKeys();
   const genSvg = state.generalizations.map(renderGeneralization).join('');
   const aSvg = state.associations.map(renderAssoc).join('');
   let eSvg = '';
@@ -1151,8 +1224,45 @@ function renderCanvas(){
   world.innerHTML = genSvg + aSvg + eSvg;
 }
 
+/* ============================================================
+   RIGHELLI: sola interfaccia (non entrano in stampa né in export)
+   ============================================================ */
+let rulerMouse = null;
+function renderRulers(){
+  const wrap = $('#canvasWrap');
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  if(!W || !H) return;
+  const k = state.view.k, vx = state.view.x, vy = state.view.y;
+  const minStep = 70 / k;
+  const mag = Math.pow(10, Math.floor(Math.log10(minStep)));
+  const step = [1, 2, 5, 10].map(m => m * mag).find(v => v >= minStep) || mag * 10;
+  let hx = '', vyT = '';
+  for(let wx = Math.floor(-vx / k / step) * step; (wx - vx/k) * k <= W; wx += step){
+    const sx = vx + wx * k;
+    if(sx < 22) continue;
+    hx += `<line class="rk" x1="${sx}" y1="14" x2="${sx}" y2="22"/><text class="rt" x="${sx+3}" y="11">${Math.round(wx)}</text>`;
+  }
+  for(let wy = Math.floor(-vy / k / step) * step; (wy - vy/k) * k <= H; wy += step){
+    const sy = vy + wy * k;
+    if(sy < 22) continue;
+    vyT += `<line class="rk" x1="14" y1="${sy}" x2="22" y2="${sy}"/><text class="rt" transform="translate(11,${sy-3}) rotate(-90)">${Math.round(wy)}</text>`;
+  }
+  if(rulerMouse){
+    hx += `<line class="rc" x1="${rulerMouse.x}" y1="0" x2="${rulerMouse.x}" y2="22"/>`;
+    vyT += `<line class="rc" x1="0" y1="${rulerMouse.y}" x2="22" y2="${rulerMouse.y}"/>`;
+  }
+  $('#rulerX svg').innerHTML = hx;
+  $('#rulerY svg').innerHTML = vyT;
+}
+$('#canvasWrap').addEventListener('pointermove', e => {
+  const r = $('#canvasWrap').getBoundingClientRect();
+  rulerMouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  renderRulers();
+});
+$('#canvasWrap').addEventListener('pointerleave', () => { rulerMouse = null; renderRulers(); });
+
 function renderAll(){
-  syncForeignKeys();
+  cleanDerivedAttrs();
   renderCanvas();
   applyView();
   updateHint();
@@ -1219,6 +1329,7 @@ function updateSelToolbar(){
     if(!g){ selToolbar.style.display = 'none'; return; }
     selToolbar.innerHTML = B('addAttr', '+○', 'Aggiungi attributo semplice')
       + B('toggleRoute', '⇄', 'Cambia tipo di collegamento')
+      + B('toggleIdentifying', '═', 'Associazione identificante', a.identifying ? 'active' : '')
       + B('toAssocEntity', '▣', 'Trasforma in entità associativa')
       + SEP + B('dup', '⧉', 'Duplica') + SEP + B('del', '🗑', 'Elimina', 'danger');
     const p = worldToScreen(g.c.x, g.c.y - g.halfH * state.view.k);
@@ -1301,7 +1412,9 @@ selToolbar.addEventListener('click', ev => {
     const a = getAssoc(s.id);
     if(!a) return;
     if(act === 'addAttr') addAttrToAssoc(a);
-    else if(act === 'toggleRoute'){
+    else if(act === 'toggleIdentifying'){
+      pushEdit(); a.identifying = !a.identifying; renderAll(); persist();
+    }else if(act === 'toggleRoute'){
       pushEdit();
       a.routeStyle = a.routeStyle === 'orthogonal' ? 'direct' : 'orthogonal';
       renderAll(); persist();
@@ -1415,11 +1528,11 @@ function commitInline(){
 function cancelInline(){ editingCtx = null; inlineEditor.style.display = 'none'; }
 function startEntityEdit(e){
   const el = world.querySelector(`[data-type="entity-label"][data-id="${e.id}"]`);
-  if(el) startLabelEdit(el, e.name, v => { pushEdit(); e.name = v; renderAll(); persist(); });
+  if(el) startLabelEdit(el, e.name, v => { pushEdit(); e.name = v; e.attrs.forEach(x => { if(x.autoId && x.ident) x.name = autoIdName(v); }); renderAll(); persist(); });
 }
 function startAttrEdit(e, a){
   const el = world.querySelector(`[data-type="attr-label"][data-owner-type="entity"][data-owner-id="${e.id}"][data-attr-id="${a.id}"]`);
-  if(el) startLabelEdit(el, a.name, v => { pushEdit(); a.name = v; if(a.derived) a.userNamed = true; renderAll(); persist(); });
+  if(el) startLabelEdit(el, a.name, v => { pushEdit(); a.name = v; a.autoId = false; renderAll(); persist(); });
 }
 function startAssocAttrEdit(a, at){
   const el = world.querySelector(`[data-type="attr-label"][data-owner-type="assoc"][data-owner-id="${a.id}"][data-attr-id="${at.id}"]`);
@@ -1685,6 +1798,11 @@ function findFreeAssocAttrPos(a){
   return { dx: 70, dy: 60 + ((a.attrs||[]).length * 26) };
 }
 
+function autoIdName(name){
+  const base = String(name || 'entita').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9\s_]/g, '').trim().replace(/\s+/g, '_');
+  return 'id_' + (base || 'entita');
+}
 function addAttrToEntity(e, ident){
   if(!e) return;
   pushEdit();
@@ -1692,7 +1810,8 @@ function addAttrToEntity(e, ident){
   e.attrs = e.attrs || [];
   const a = {
     id: uid('at'),
-    name: ident ? 'id' : 'nuovo',
+    name: ident ? autoIdName(e.name) : 'nuovo',
+    autoId: !!ident,
     type: ident ? 'INT' : 'VARCHAR(255)',
     ident: !!ident,
     dx: pos.dx, dy: pos.dy
