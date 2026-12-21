@@ -323,6 +323,19 @@
     background:transparent;border:1px dashed var(--line-strong);color:var(--text)}
   .guest-btn:hover{border-style:solid;border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 
+
+  /* ===== Selezione multipla, guide, multi-toolbar, ternarie ===== */
+  .overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+  .marquee{fill:var(--accent);fill-opacity:.12;stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
+  .guide{stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3}
+  #multiToolbar{position:fixed;display:none;gap:4px;align-items:center;background:#0f172a;border:1px solid #1e293b;
+    border-radius:14px;padding:6px;box-shadow:0 14px 34px -10px rgba(0,0,0,.65);z-index:999}
+  #multiToolbar button{position:relative;min-width:42px;min-height:42px;padding:0;border:none;border-radius:10px;
+    background:transparent;color:#e2e8f0;font-size:19px;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:none}
+  #multiToolbar button:hover{background:#1e293b;color:#fff;border:none}
+  #multiToolbar button.danger{color:#f87171}
+  #multiToolbar button.danger:hover{background:rgba(248,113,113,.16)}
+  #multiToolbar .sep{width:1px;background:#334155;margin:8px 4px}
 </style>
 </head>
 <body class="locked">
@@ -461,6 +474,9 @@
     <div class="tool-group" role="group" aria-label="Generalizzazione">
       <button id="toolGeneralization" title="Generalizzazione (padre → figli)"><span class="tool-icon">△</span>Generalizzazione</button>
     </div>
+    <div class="tool-group" role="group" aria-label="Ternaria">
+      <button id="toolTernary" title="Associazione ternaria (rombo con 3 entità)"><span class="tool-icon">◈</span>Ternaria</button>
+    </div>
     <div class="tool-group" role="group" aria-label="Elimina">
       <button id="toolDelete" class="danger" title="Elimina (Del)"><span class="tool-icon">🗑</span>Elimina</button>
     </div>
@@ -485,6 +501,10 @@
 
   <section id="canvasWrap">
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"><g id="world"></g></svg>
+    <svg id="overlay" class="overlay" xmlns="http://www.w3.org/2000/svg">
+      <rect id="marquee" class="marquee" x="0" y="0" width="0" height="0" style="display:none"/>
+      <g id="guides"></g>
+    </svg>
     <div id="hint">Seleziona uno strumento o trascina un elemento.</div>
   </section>
 </main>
@@ -512,6 +532,7 @@
 <input id="inlineEditor" type="text" autocomplete="off" spellcheck="false">
 <div id="cardPopover"></div>
 <div id="ctxMenu"></div>
+<div id="multiToolbar"></div>
 <div id="selToolbar"></div>
 <div id="attrToolbar"></div>
 <div id="printContainer"></div>
@@ -601,6 +622,11 @@ function diamondBoundaryPoint(cx, cy, halfW, halfH, tx, ty){
   return { x: cx + dx*t, y: cy + dy*t };
 }
 function assocGeom(a){
+  if(a.ternary){
+    const c = assocCenter(a);
+    const halfW = Math.max(32, (String(a.name || '').length * 6)/2 + 22);
+    return { c, halfW, halfH: 22, ternary: true, from: null, to: null };
+  }
   const from = getEntity(a.from), to = getEntity(a.to);
   if(!from || !to) return null;
   const c = assocCenter(a);
@@ -804,6 +830,7 @@ function applyView(){
     `translate(${state.view.x},${state.view.y}) scale(${state.view.k})`);
 }
 function isSelected(type, id, attrId){
+  if(inMulti(type, id, attrId)) return true;
   const s = state.selection;
   if(!s) return false;
   if(s.type !== type) return false;
@@ -1050,6 +1077,7 @@ function renderConnectionsOf(e){
 }
 
 function renderAssoc(a){
+  if(a.ternary) return renderTernary(a);
   const g = assocGeom(a);
   if(!g) return '';
   const { from, to, c, halfW, halfH } = g;
@@ -1194,6 +1222,7 @@ function renderCanvas(){
 function renderAll(){
   cleanDerivedAttrs();
   renderCanvas();
+  updateMultiToolbar();
   applyView();
   updateHint();
   updateSelToolbar();
@@ -1207,6 +1236,12 @@ function updateHint(){
     hint.textContent = state.pendingAssoc.fromId
       ? 'Clicca l’elemento di destinazione (Esc annulla)'
       : 'Clicca il primo elemento (entità, entità associativa o associazione)';
+  }else if(m === 'ternary'){
+    hint.classList.add('active');
+    const tp = state.pendingTernary, a = tp && getAssoc(tp.id);
+    hint.textContent = !a
+      ? 'Clicca lo sfondo per creare il rombo dell’associazione ternaria'
+      : `Partecipanti: ${a.parts.length}/3 · Clicca le entità (Enter conferma, Esc annulla)`;
   }else if(m === 'generalization'){
     hint.classList.add('active');
     const pg = state.pendingGeneralization;
@@ -1228,6 +1263,7 @@ function updateHint(){
    TENDINE
    ============================================================ */
 function updateSelToolbar(){
+  if(multiList().length > 1){ selToolbar.style.display = 'none'; return; }
   const s = state.selection;
   if(!s || (s.type !== 'entity' && s.type !== 'assoc' && s.type !== 'generalization')){
     selToolbar.style.display = 'none';
@@ -1257,9 +1293,10 @@ function updateSelToolbar(){
     if(!a){ selToolbar.style.display = 'none'; return; }
     const g = assocGeom(a);
     if(!g){ selToolbar.style.display = 'none'; return; }
-    selToolbar.innerHTML = B('addAttr', '+○', 'Aggiungi attributo semplice')
+    selToolbar.innerHTML = a.ternary ? ternaryBarHtml(a) : B('addAttr', '+○', 'Aggiungi attributo semplice')
       + B('toggleRoute', '⇄', 'Cambia tipo di collegamento')
       + B('toggleIdentifying', '═', 'Associazione identificante', a.identifying ? 'active' : '')
+      + B('toTernary', '◈', 'Aggiungi terza entità (ternaria)')
       + B('toAssocEntity', '▣', 'Trasforma in entità associativa')
       + SEP + B('dup', '⧉', 'Duplica') + SEP + B('del', '🗑', 'Elimina', 'danger');
     const p = worldToScreen(g.c.x, g.c.y - g.halfH * state.view.k);
@@ -1278,6 +1315,7 @@ function updateSelToolbar(){
 }
 
 function updateAttrToolbar(){
+  if(multiList().length > 1){ attrToolbar.style.display = 'none'; return; }
   const s = state.selection;
   if(!s || (s.type !== 'entityAttr' && s.type !== 'assocAttr')){
     attrToolbar.style.display = 'none';
@@ -1342,6 +1380,8 @@ selToolbar.addEventListener('click', ev => {
     const a = getAssoc(s.id);
     if(!a) return;
     if(act === 'addAttr') addAttrToAssoc(a);
+    else if(act === 'toTernary'){ convertToTernary(a); }
+    else if(act === 'addPart'){ startAddPart(a); }
     else if(act === 'toggleIdentifying'){
       pushEdit(); a.identifying = !a.identifying; renderAll(); persist();
     }else if(act === 'toggleRoute'){
@@ -1396,10 +1436,11 @@ attrToolbar.addEventListener('click', ev => {
 function setMode(m){
   state.mode = m;
   if(m !== 'assoc') state.pendingAssoc = { fromId: null, fromType: null };
+  if(m !== 'ternary') state.pendingTernary = null;
   if(m !== 'generalization') state.pendingGeneralization = { parentId: null, childIds: [] };
   document.querySelectorAll('aside button').forEach(b => b.classList.remove('active'));
   const map = { select:'#toolSelect', assoc:'#toolAssoc', entity:'#toolEntity',
-                assocEntity:'#toolAssocEntity', generalization:'#toolGeneralization' };
+                assocEntity:'#toolAssocEntity', generalization:'#toolGeneralization', ternary:'#toolTernary' };
   if(map[m]) $(map[m]).classList.add('active');
   updateHint();
   renderCanvas();
@@ -1478,31 +1519,36 @@ function startAssocEdit(a){
    ============================================================ */
 function openCardPopover(cardEl, a, side){
   const r = cardEl.getBoundingClientRect();
-  const cur = side === 'from' ? a.fromCard : a.toCard;
+  const cur = getCardOf(a, side);
+  const partIdx = side && side[0] === 'p' ? +side.slice(1) : -1;
+  const canRemove = !!a.ternary && partIdx >= 0 && (a.parts || []).length > 2;
   cardPopover.innerHTML = `
     <button data-val="0..1">(0..1)</button>
     <button data-val="1..1">(1..1)</button>
     <button data-val="0..N">(0..N)</button>
     <button data-val="1..N">(1..N)</button>
     <input type="text" placeholder="es. 2..5" value="${esc(cur)}">
+    ${canRemove ? '<button data-remove="1" class="danger">Rimuovi partecipante</button>' : ''}
   `;
   cardPopover.style.left = (r.left + r.width/2 - 60) + 'px';
   cardPopover.style.top  = (r.bottom + 4) + 'px';
   cardPopover.style.display = 'block';
-  cardPopover.querySelectorAll('button').forEach(b => {
+  cardPopover.querySelectorAll('button[data-val]').forEach(b => {
     b.addEventListener('click', () => {
       pushEdit();
-      if(side==='from') a.fromCard = b.dataset.val; else a.toCard = b.dataset.val;
+      setCardOf(a, side, b.dataset.val);
       closeAllFloating(); renderAll(); persist();
     });
   });
+  const rm = cardPopover.querySelector('button[data-remove]');
+  if(rm) rm.addEventListener('click', () => removeParticipant(a, partIdx));
   const inp = cardPopover.querySelector('input');
   inp.addEventListener('keydown', ev => {
     if(ev.key === 'Enter'){
       const v = inp.value.trim();
       if(/^\d+\.\.(\d+|[NnMm])$/i.test(v) || /^[NnMm]$/.test(v)){
         pushEdit();
-        if(side==='from') a.fromCard = v; else a.toCard = v;
+        setCardOf(a, side, v);
         closeAllFloating(); renderAll(); persist();
       }else{ inp.style.borderColor = '#cf222e'; }
     }
@@ -1607,29 +1653,7 @@ function pushEdit(){ history.push(); }
 function deleteSelection(){
   const s = state.selection;
   if(!s) return;
-  pushEdit();
-  if(s.type === 'entity'){
-    state.entities = state.entities.filter(e => e.id !== s.id);
-    state.associations = state.associations.filter(a => a.from !== s.id && a.to !== s.id);
-    state.generalizations = state.generalizations.filter(g =>
-      g.parentId !== s.id && !g.childrenIds.includes(s.id));
-    // Rimuovi connessioni che puntano a questa entità
-    for(const e of state.entities){
-      if(e.connections) e.connections = e.connections.filter(c => c.targetId !== s.id);
-    }
-  }else if(s.type === 'assoc'){
-    state.associations = state.associations.filter(a => a.id !== s.id);
-  }else if(s.type === 'generalization'){
-    state.generalizations = state.generalizations.filter(g => g.id !== s.id);
-  }else if(s.type === 'entityAttr'){
-    const e = getEntity(s.id);
-    if(e){ const at = (e.attrs||[]).find(x => x.id === s.attrId); if(at) removeAttr(e, at); }
-  }else if(s.type === 'assocAttr'){
-    const a = getAssoc(s.id);
-    if(a) a.attrs = (a.attrs||[]).filter(x => x.id !== s.attrId);
-  }
-  state.selection = null;
-  renderAll(); persist();
+  deleteItems([s]);
 }
 
 function duplicateSelection(){
@@ -1817,6 +1841,7 @@ function createAssoc(fromId, toId){
   if(el) startLabelEdit(el, a.name, v => { pushEdit(); a.name = v; renderAll(); persist(); });
 }
 function transformAssocToAssocEntity(a){
+  if(a.ternary) return;
   const from = getEntity(a.from), to = getEntity(a.to);
   if(!from || !to) return;
   pushEdit();
@@ -1841,12 +1866,445 @@ function transformAssocToAssocEntity(a){
 /* ============================================================
    INPUT POINTER
    ============================================================ */
+/* ============================================================
+   SELEZIONE MULTIPLA, ALLINEAMENTO, GUIDE/SNAP, ASSOCIAZIONI TERNARIE
+   ============================================================ */
+let marquee = null;
+const multiToolbar = $('#multiToolbar');
+const SNAP = 6;
+function multiList(){ return Array.isArray(state.multi) ? state.multi : []; }
+function sameItem(x, y){ return x.type === y.type && x.id === y.id && x.attrId === y.attrId; }
+function inMulti(type, id, attrId){
+  return multiList().some(m => m.type === type && m.id === id && (attrId === undefined || m.attrId === attrId));
+}
+function toggleMulti(item){
+  if(!multiList().length && state.selection) state.multi = [{ ...state.selection }];
+  const list = multiList();
+  const i = list.findIndex(m => sameItem(m, item));
+  if(i >= 0) list.splice(i, 1); else list.push(item);
+  state.selection = null;
+  if(list.length === 1){ state.selection = { ...list[0] }; state.multi = []; }
+  renderAll();
+}
+function snapshotBase(kind, ref){
+  if(!ref) return null;
+  if(kind === 'entity'){ const { w, h } = entitySize(ref); return { kind, ref, x: ref.x, y: ref.y, w, h }; }
+  if(kind === 'assoc'){
+    const c = assocCenter(ref), g = assocGeom(ref);
+    return { kind, ref, x: c.x, y: c.y, hw: g ? g.halfW : 40, hh: g ? g.halfH : 22 };
+  }
+  const info = generalizationHub(ref);
+  return info ? { kind, ref, x: info.x, y: info.y } : null;
+}
+function snapshotItem(m){
+  if(m.type === 'entity') return snapshotBase('entity', getEntity(m.id));
+  if(m.type === 'assoc') return snapshotBase('assoc', getAssoc(m.id));
+  if(m.type === 'generalization') return snapshotBase('gen', getGeneralization(m.id));
+  return null;
+}
+function boxOfItem(i, dx, dy){
+  if(i.kind === 'entity'){
+    const x0 = i.x + dx, y0 = i.y + dy;
+    return { x0, x1: x0 + i.w, y0, y1: y0 + i.h, cx: x0 + i.w/2, cy: y0 + i.h/2 };
+  }
+  if(i.kind === 'assoc'){
+    const cx = i.x + dx, cy = i.y + dy;
+    return { x0: cx - i.hw, x1: cx + i.hw, y0: cy - i.hh, y1: cy + i.hh, cx, cy };
+  }
+  const cx = i.x + dx, cy = i.y + dy;
+  return { x0: cx, x1: cx, y0: cy, y1: cy, cx, cy };
+}
+function unionBox(bs){
+  const x0 = Math.min(...bs.map(b => b.x0)), x1 = Math.max(...bs.map(b => b.x1));
+  const y0 = Math.min(...bs.map(b => b.y0)), y1 = Math.max(...bs.map(b => b.y1));
+  return { x0, x1, y0, y1, cx: (x0 + x1)/2, cy: (y0 + y1)/2 };
+}
+function applyItem(i, dx, dy){
+  i.ref.x = Math.round(i.x + dx);
+  i.ref.y = Math.round(i.y + dy);
+}
+function snapBox(box, exclude){
+  const others = [];
+  for(const e of state.entities){
+    if(exclude.has(e)) continue;
+    const { w, h } = entitySize(e);
+    others.push({ x0: e.x, x1: e.x + w, y0: e.y, y1: e.y + h, cx: e.x + w/2, cy: e.y + h/2 });
+  }
+  for(const a of state.associations){
+    if(exclude.has(a)) continue;
+    const c = assocCenter(a), g = assocGeom(a);
+    const hw = g ? g.halfW : 40, hh = g ? g.halfH : 22;
+    others.push({ x0: c.x - hw, x1: c.x + hw, y0: c.y - hh, y1: c.y + hh, cx: c.x, cy: c.y });
+  }
+  for(const g of state.generalizations){
+    if(exclude.has(g)) continue;
+    const info = generalizationHub(g);
+    if(info) others.push({ x0: info.x, x1: info.x, y0: info.y, y1: info.y, cx: info.x, cy: info.y });
+  }
+  let bx = null, by = null;
+  const mx = [box.x0, box.cx, box.x1], my = [box.y0, box.cy, box.y1];
+  for(const o of others){
+    for(const v of mx) for(const ov of [o.x0, o.cx, o.x1]){
+      const d = ov - v; if(Math.abs(d) <= SNAP && (bx === null || Math.abs(d) < Math.abs(bx))) bx = d;
+    }
+    for(const v of my) for(const ov of [o.y0, o.cy, o.y1]){
+      const d = ov - v; if(Math.abs(d) <= SNAP && (by === null || Math.abs(d) < Math.abs(by))) by = d;
+    }
+  }
+  const ddx = bx ?? 0, ddy = by ?? 0;
+  const B = { x0: box.x0 + ddx, x1: box.x1 + ddx, cx: box.cx + ddx, y0: box.y0 + ddy, y1: box.y1 + ddy, cy: box.cy + ddy };
+  const guides = [];
+  for(const o of others){
+    for(const v of [B.x0, B.cx, B.x1]) if([o.x0, o.cx, o.x1].some(ov => Math.abs(ov - v) < 0.5))
+      guides.push({ type:'v', pos: v, a: Math.min(B.y0, o.y0), b: Math.max(B.y1, o.y1) });
+    for(const v of [B.y0, B.cy, B.y1]) if([o.y0, o.cy, o.y1].some(ov => Math.abs(ov - v) < 0.5))
+      guides.push({ type:'h', pos: v, a: Math.min(B.x0, o.x0), b: Math.max(B.x1, o.x1) });
+  }
+  return { ddx, ddy, guides };
+}
+function setGuides(list){
+  const g = document.getElementById('guides');
+  if(!g) return;
+  const k = state.view.k, vx = state.view.x, vy = state.view.y;
+  g.innerHTML = list.map(q => q.type === 'v'
+    ? `<line class="guide" x1="${vx + q.pos*k}" y1="${vy + q.a*k}" x2="${vx + q.pos*k}" y2="${vy + q.b*k}"/>`
+    : `<line class="guide" x1="${vx + q.a*k}" y1="${vy + q.pos*k}" x2="${vx + q.b*k}" y2="${vy + q.pos*k}"/>`
+  ).join('');
+}
+// Sposta un gruppo di elementi di (dx,dy) rispetto alla base, con snap opzionale
+function moveGroup(items, dx, dy, snapOn){
+  const refs = new Set(items.map(i => i.ref));
+  const U = unionBox(items.map(i => boxOfItem(i, dx, dy)));
+  let ddx = dx, ddy = dy, guides = [];
+  if(snapOn){ const r = snapBox(U, refs); ddx += r.ddx; ddy += r.ddy; guides = r.guides; }
+  for(const i of items) applyItem(i, ddx, ddy);
+  setGuides(guides);
+}
+function startGroupDrag(ev, item){
+  const p = toWorld(ev);
+  const items = multiList().map(snapshotItem).filter(Boolean);
+  drag = { type:'group', items, wx0:p.x, wy0:p.y, moved:false,
+           startX:ev.clientX, startY:ev.clientY, clickItem:item };
+  svg.setPointerCapture?.(ev.pointerId);
+}
+function itemsInRect(x0, y0, x1, y1){
+  const out = [];
+  const inside = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  for(const e of state.entities){
+    const { w, h } = entitySize(e);
+    if(e.x <= x1 && e.x + w >= x0 && e.y <= y1 && e.y + h >= y0) out.push({ type:'entity', id:e.id });
+    for(const at of e.attrs || []){
+      const p = attrAbs(e, at);
+      if(inside(p.x, p.y)) out.push({ type:'entityAttr', id:e.id, attrId:at.id });
+    }
+  }
+  for(const a of state.associations){
+    const c = assocCenter(a), g = assocGeom(a);
+    const hw = g ? g.halfW : 40, hh = g ? g.halfH : 22;
+    if(c.x + hw >= x0 && c.x - hw <= x1 && c.y + hh >= y0 && c.y - hh <= y1) out.push({ type:'assoc', id:a.id });
+    for(const at of a.attrs || []){
+      const p = assocAttrAbs(a, at);
+      if(inside(p.x, p.y)) out.push({ type:'assocAttr', id:a.id, attrId:at.id });
+    }
+  }
+  for(const g of state.generalizations){
+    const info = generalizationHub(g);
+    if(info && inside(info.x, info.y)) out.push({ type:'generalization', id:g.id });
+  }
+  return out;
+}
+function updateMarquee(ev){
+  const m = marquee;
+  if(!m.on && Math.hypot(ev.clientX - m.sx, ev.clientY - m.sy) < DRAG_THRESHOLD) return;
+  m.on = true;
+  const r = svgRect();
+  const x0 = Math.min(m.sx, ev.clientX) - r.left, x1 = Math.max(m.sx, ev.clientX) - r.left;
+  const y0 = Math.min(m.sy, ev.clientY) - r.top, y1 = Math.max(m.sy, ev.clientY) - r.top;
+  const el = document.getElementById('marquee');
+  el.setAttribute('x', x0); el.setAttribute('y', y0);
+  el.setAttribute('width', x1 - x0); el.setAttribute('height', y1 - y0);
+  el.style.display = 'block';
+}
+function finishMarquee(ev){
+  const m = marquee; marquee = null;
+  document.getElementById('marquee').style.display = 'none';
+  if(!m.on){ renderAll(); return; }
+  const r = svgRect();
+  const x0 = Math.min(m.sx, ev.clientX) - r.left, x1 = Math.max(m.sx, ev.clientX) - r.left;
+  const y0 = Math.min(m.sy, ev.clientY) - r.top, y1 = Math.max(m.sy, ev.clientY) - r.top;
+  const k = state.view.k;
+  const found = itemsInRect((x0 - state.view.x)/k, (y0 - state.view.y)/k, (x1 - state.view.x)/k, (y1 - state.view.y)/k);
+  const all = m.base.slice();
+  for(const it of found) if(!all.some(x => sameItem(x, it))) all.push(it);
+  state.multi = all.length > 1 ? all : [];
+  state.selection = all.length === 1 ? { ...all[0] } : null;
+  renderAll();
+}
+function linksOf(id){
+  return state.associations.some(a => a.ternary ? (a.parts||[]).some(p => p.entityId === id) : (a.from === id || a.to === id))
+      || state.generalizations.some(g => g.parentId === id || g.childrenIds.includes(id))
+      || state.entities.some(e => (e.connections||[]).some(c => c.targetId === id));
+}
+function deleteItems(items){
+  pushEdit();
+  const eIds = new Set(items.filter(i => i.type === 'entity').map(i => i.id));
+  const aIds = new Set(items.filter(i => i.type === 'assoc').map(i => i.id));
+  const gIds = new Set(items.filter(i => i.type === 'generalization').map(i => i.id));
+  for(const i of items){
+    if(i.type === 'entityAttr'){
+      const e = getEntity(i.id); const at = e?.attrs?.find(x => x.id === i.attrId);
+      if(e && at) removeAttr(e, at);
+    }else if(i.type === 'assocAttr'){
+      const a = getAssoc(i.id); if(a) a.attrs = (a.attrs || []).filter(x => x.id !== i.attrId);
+    }
+  }
+  state.entities = state.entities.filter(e => !eIds.has(e.id));
+  for(const e of state.entities) if(e.connections) e.connections = e.connections.filter(c => !eIds.has(c.targetId));
+  const keep = [];
+  for(const a of state.associations){
+    if(aIds.has(a.id)) continue;
+    if(a.ternary){
+      a.parts = (a.parts || []).filter(p => !eIds.has(p.entityId));
+      if(a.parts.length < 2) continue;
+      if(a.parts.length === 2){
+        a.from = a.parts[0].entityId; a.to = a.parts[1].entityId;
+        a.fromCard = a.parts[0].card; a.toCard = a.parts[1].card;
+        delete a.parts; delete a.ternary;
+      }
+    }else if(eIds.has(a.from) || eIds.has(a.to)) continue;
+    keep.push(a);
+  }
+  state.associations = keep;
+  state.generalizations = state.generalizations.filter(g =>
+    !gIds.has(g.id) && !eIds.has(g.parentId) && !g.childrenIds.some(c => eIds.has(c)));
+  state.selection = null; state.multi = [];
+  renderAll(); persist();
+}
+function deleteSelectionAll(){
+  const items = multiList().length > 1 ? multiList().slice() : (state.selection ? [state.selection] : []);
+  if(!items.length) return;
+  const linked = items.some(i => i.type === 'entity' && linksOf(i.id));
+  if(items.length > 1 && linked && !confirm('Eliminare gli elementi selezionati? Alcune entità hanno collegamenti che verranno rimossi.')) return;
+  deleteItems(items);
+}
+function duplicateSelectionAll(){
+  const items = multiList().length > 1 ? multiList().slice() : (state.selection ? [state.selection] : []);
+  if(items.length < 2){ if(items.length) duplicateSelection(); return; }
+  pushEdit();
+  const eMap = new Map(), aMap = new Map();
+  const ents = items.filter(i => i.type === 'entity').map(i => getEntity(i.id)).filter(Boolean);
+  for(const e of ents){
+    const c = JSON.parse(JSON.stringify(e));
+    c.id = uid('e'); c.x += 30; c.y += 30;
+    c.attrs = (c.attrs || []).map(at => ({ ...at, id: uid('at') }));
+    c.connections = [];
+    state.entities.push(c); eMap.set(e.id, c);
+  }
+  for(const e of ents){
+    const c = eMap.get(e.id);
+    c.connections = (e.connections || []).filter(x => eMap.has(x.targetId))
+      .map(x => ({ ...x, id: uid('cn'), targetId: eMap.get(x.targetId).id }));
+  }
+  for(const i of items.filter(x => x.type === 'assoc')){
+    const a = getAssoc(i.id); if(!a) continue;
+    const ends = a.ternary ? a.parts.map(p => p.entityId) : [a.from, a.to];
+    if(!ends.every(id => eMap.has(id))) continue;
+    const c = JSON.parse(JSON.stringify(a));
+    c.id = uid('a'); c.x = (a.x || 0) + 30; c.y = (a.y || 0) + 30;
+    c.attrs = (c.attrs || []).map(at => ({ ...at, id: uid('at') }));
+    if(a.ternary) c.parts = a.parts.map(p => ({ ...p, entityId: eMap.get(p.entityId).id }));
+    else { c.from = eMap.get(a.from).id; c.to = eMap.get(a.to).id; }
+    state.associations.push(c); aMap.set(a.id, c);
+  }
+  for(const i of items.filter(x => x.type === 'generalization')){
+    const g = getGeneralization(i.id); if(!g) continue;
+    if(!eMap.has(g.parentId) || !g.childrenIds.every(c => eMap.has(c))) continue;
+    const c = JSON.parse(JSON.stringify(g));
+    c.id = uid('g'); c.parentId = eMap.get(g.parentId).id;
+    c.childrenIds = g.childrenIds.map(x => eMap.get(x).id);
+    if(Number.isFinite(g.x)) c.x = g.x + 30;
+    if(Number.isFinite(g.y)) c.y = g.y + 30;
+    state.generalizations.push(c);
+  }
+  state.multi = [...ents.map(e => ({ type:'entity', id: eMap.get(e.id).id })),
+                 ...[...aMap.values()].map(a => ({ type:'assoc', id: a.id }))];
+  if(state.multi.length === 1){ state.selection = state.multi[0]; state.multi = []; }
+  state.selection = state.multi.length ? null : state.selection;
+  renderAll(); persist();
+}
+function alignSelection(kind){
+  const items = multiList().map(snapshotItem).filter(Boolean);
+  if(items.length < 2) return;
+  pushEdit();
+  const bs = items.map(i => boxOfItem(i, 0, 0));
+  const U = unionBox(bs);
+  if(kind === 'distH' || kind === 'distV'){
+    const key = kind === 'distH' ? 'cx' : 'cy';
+    const order = items.map((it, idx) => ({ it, b: bs[idx] })).sort((p, q) => p.b[key] - q.b[key]);
+    const first = order[0].b[key], last = order[order.length-1].b[key], n = order.length;
+    order.forEach((o, idx) => {
+      const d = (first + (last - first) * idx / (n - 1)) - o.b[key];
+      if(kind === 'distH') applyItem(o.it, d, 0); else applyItem(o.it, 0, d);
+    });
+  }else{
+    items.forEach((it, idx) => {
+      const b = bs[idx]; let dx = 0, dy = 0;
+      if(kind === 'alL') dx = U.x0 - b.x0;
+      else if(kind === 'alR') dx = U.x1 - b.x1;
+      else if(kind === 'alT') dy = U.y0 - b.y0;
+      else if(kind === 'alB') dy = U.y1 - b.y1;
+      else if(kind === 'alHC') dx = U.cx - b.cx;
+      else if(kind === 'alVC') dy = U.cy - b.cy;
+      applyItem(it, dx, dy);
+    });
+  }
+  renderAll(); persist();
+}
+function updateMultiToolbar(){
+  const items = multiList();
+  if(items.length < 2){ multiToolbar.style.display = 'none'; return; }
+  const B = (act, icon, tip, cls = '') => `<button data-act="${act}" class="${cls}" data-tip="${tip}" aria-label="${tip}">${icon}</button>`;
+  const SEP = '<span class="sep"></span>';
+  multiToolbar.innerHTML =
+    B('dupAll', '⧉', 'Duplica selezione') + B('delAll', '🗑', 'Elimina selezione', 'danger') + SEP +
+    B('alL', '⇤', 'Allinea a sinistra') + B('alR', '⇥', 'Allinea a destra') +
+    B('alT', '⤒', 'Allinea in alto') + B('alB', '⤓', 'Allinea in basso') + SEP +
+    B('alHC', '⇹', 'Allinea al centro orizzontale') + B('alVC', '⇳', 'Allinea al centro verticale') + SEP +
+    B('distH', '⇔', 'Distribuisci orizzontalmente') + B('distV', '⇕', 'Distribuisci verticalmente');
+  const bs = items.map(snapshotItem).filter(Boolean).map(i => boxOfItem(i, 0, 0));
+  if(!bs.length){ multiToolbar.style.display = 'none'; return; }
+  const U = unionBox(bs);
+  const p = worldToScreen(U.cx, U.y0);
+  positionToolbar(multiToolbar, p.x, p.y, true);
+}
+multiToolbar.addEventListener('click', ev => {
+  const btn = ev.target.closest('button'); if(!btn) return;
+  const act = btn.dataset.act;
+  if(act === 'dupAll') duplicateSelectionAll();
+  else if(act === 'delAll') deleteSelectionAll();
+  else alignSelection(act);
+});
+
+/* ---------- Associazioni ternarie ---------- */
+function getCardOf(a, side){
+  if(side && side[0] === 'p') return a.parts[+side.slice(1)]?.card || '';
+  return side === 'from' ? a.fromCard : a.toCard;
+}
+function setCardOf(a, side, v){
+  if(side && side[0] === 'p'){ const p = a.parts[+side.slice(1)]; if(p) p.card = v; return; }
+  if(side === 'from') a.fromCard = v; else a.toCard = v;
+}
+function createTernaryAt(wx, wy){
+  pushEdit();
+  const a = { id: uid('a'), ternary: true, parts: [], name: 'ASSOCIAZIONE',
+              x: Math.round(wx), y: Math.round(wy), attrs: [], routeStyle: 'direct' };
+  state.associations.push(a);
+  state.pendingTernary = { id: a.id, revert: null, adding: false };
+  state.selection = null;
+  renderAll(); persist(); updateHint();
+}
+function addTernaryPart(aid, eid){
+  const a = getAssoc(aid);
+  if(!a || !a.ternary) return;
+  if(a.parts.some(p => p.entityId === eid)){ hint.textContent = 'Entità già collegata a questa associazione'; return; }
+  if(!state.pendingTernary?.adding && a.parts.length > 0) pushEdit();
+  a.parts.push({ entityId: eid, card: '0..N' });
+  renderAll(); persist(); updateHint();
+}
+function convertToTernary(a){
+  if(a.ternary) return;
+  const rv = { from: a.from, to: a.to, fromCard: a.fromCard, toCard: a.toCard };
+  pushEdit();
+  a.ternary = true;
+  a.parts = [{ entityId: a.from, card: a.fromCard || '0..N' }, { entityId: a.to, card: a.toCard || '0..1' }];
+  delete a.from; delete a.to; delete a.fromCard; delete a.toCard;
+  state.pendingTernary = { id: a.id, revert: rv, adding: true };
+  setMode('ternary');
+  renderAll(); persist();
+}
+function startAddPart(a){
+  if(!a.ternary) return;
+  state.pendingTernary = { id: a.id, revert: null, adding: true };
+  setMode('ternary');
+}
+function confirmTernary(){
+  const tp = state.pendingTernary;
+  const a = tp && getAssoc(tp.id);
+  if(!a){ state.pendingTernary = null; setMode('select'); return; }
+  if(a.parts.length < 3){ hint.textContent = `Servono almeno 3 entità (ora ${a.parts.length}). Clicca un’altra entità.`; return; }
+  state.pendingTernary = null;
+  state.selection = { type:'assoc', id:a.id };
+  setMode('select');
+  renderAll(); persist();
+}
+function cancelTernary(){
+  const tp = state.pendingTernary;
+  if(tp){
+    if(tp.revert){
+      const a = getAssoc(tp.id);
+      if(a){ delete a.ternary; delete a.parts; Object.assign(a, tp.revert); }
+    }else if(!tp.adding){
+      state.associations = state.associations.filter(x => x.id !== tp.id);
+    }
+  }
+  state.pendingTernary = null;
+  setMode('select');
+  renderAll(); persist();
+}
+function removeParticipant(a, idx){
+  if(!a.ternary || (a.parts || []).length <= 2) return;
+  pushEdit();
+  a.parts.splice(idx, 1);
+  if(a.parts.length === 2){
+    a.from = a.parts[0].entityId; a.to = a.parts[1].entityId;
+    a.fromCard = a.parts[0].card; a.toCard = a.parts[1].card;
+    delete a.parts; delete a.ternary;
+  }
+  closeAllFloating(); renderAll(); persist();
+}
+function ternaryBarHtml(a){
+  const B = (act, icon, tip, cls = '') => `<button data-act="${act}" class="${cls}" data-tip="${tip}" aria-label="${tip}">${icon}</button>`;
+  return B('addAttr', '+○', 'Aggiungi attributo semplice') + B('addPart', '+◈', 'Aggiungi partecipante') +
+         B('dup', '⧉', 'Duplica') + '<span class="sep"></span>' + B('del', '🗑', 'Elimina', 'danger');
+}
+function renderTernary(a){
+  const c = assocCenter(a), g = assocGeom(a);
+  const halfW = g.halfW, halfH = g.halfH;
+  const selA = isSelected('assoc', a.id);
+  let lines = '', cards = '';
+  (a.parts || []).forEach((p, i) => {
+    const e = getEntity(p.entityId); if(!e) return;
+    const c1 = entityCenter(e), s1 = entitySize(e);
+    const start = rectBoundaryPoint(c1.x, c1.y, s1.w, s1.h, c.x, c.y);
+    const end = diamondBoundaryPoint(c.x, c.y, halfW, halfH, c1.x, c1.y);
+    const lp = cardPoint(start, end, c1);
+    lines += `<line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" stroke="#1f2328" stroke-width="1.5" pointer-events="none"/>`;
+    lines += tickTag(start, end);
+    cards += `<text x="${lp.x}" y="${lp.y+4}" text-anchor="middle" fill="#0969da" font-size="11" font-family="ui-monospace,monospace" class="card-text" data-type="card" data-aid="${a.id}" data-side="p${i}">(${esc(p.card)})</text>`;
+  });
+  let attrs = '';
+  (a.attrs || []).forEach(at => {
+    const { x: ax, y: ay } = assocAttrAbs(a, at);
+    const start = diamondBoundaryPoint(c.x, c.y, halfW, halfH, ax, ay);
+    const sel = isSelected('assocAttr', a.id, at.id);
+    attrs += `<line x1="${start.x}" y1="${start.y}" x2="${ax}" y2="${ay}" stroke="#1f2328" stroke-width="1.5" pointer-events="none"/>
+      <g class="attr-item"><circle cx="${ax}" cy="${ay}" r="5" fill="${at.ident ? '#1f2328' : '#ffffff'}" stroke="#1f2328" stroke-width="1.5" class="attr-dot${sel ? ' selected-attr' : ''}" data-type="attr-dot" data-owner-type="assoc" data-owner-id="${a.id}" data-attr-id="${at.id}"/>
+      <text x="${ax+9}" y="${ay+4}" fill="#1f2328" font-size="12" font-family="system-ui,sans-serif" class="editable-text" data-type="attr-label" data-owner-type="assoc" data-owner-id="${a.id}" data-attr-id="${at.id}">${esc(at.name)}</text></g>`;
+  });
+  return `<g class="assoc-group">
+    ${lines}
+    <polygon points="${c.x},${c.y-halfH} ${c.x+halfW},${c.y} ${c.x},${c.y+halfH} ${c.x-halfW},${c.y}" fill="#fff" stroke="${selA?'#0969da':'#1f2328'}" stroke-width="${selA?2.5:1.5}" class="assoc-body" data-type="assoc-body" data-id="${a.id}"/>
+    <text x="${c.x}" y="${c.y+4}" text-anchor="middle" fill="#1f2328" font-size="11" font-weight="600" font-family="system-ui,sans-serif" class="editable-text" data-type="assoc-label" data-id="${a.id}">${esc(a.name)}</text>
+    ${cards}${attrs}
+  </g>`;
+}
+
 let drag = null;
 let pan = null;
 const DRAG_THRESHOLD = 4;
 
 function onPointerDown(ev){
-  if(ev.button !== 0) return;
+  if(ev.button !== 0 && ev.button !== 1) return;
   closeAllFloating();
 
   const connCardEl = ev.target.closest?.('[data-type="conn-card"]');
@@ -1867,6 +2325,33 @@ function onPointerDown(ev){
 
   const t = ev.target.closest?.('[data-type]');
   const type = t?.dataset?.type;
+
+  /* selezione multipla: Shift/Ctrl+click e trascinamento di gruppo */
+  const mod = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+  const MT = { 'entity-body':'entity', 'entity-label':'entity', 'assoc-body':'assoc', 'assoc-label':'assoc',
+               'gen-body':'generalization', 'gen-label':'generalization', 'attr-dot':'attr', 'attr-label':'attr' };
+  if(state.mode === 'select' && MT[type]){
+    const kind = MT[type];
+    const item = kind === 'attr'
+      ? { type: t.dataset.ownerType === 'entity' ? 'entityAttr' : 'assocAttr', id: t.dataset.ownerId, attrId: t.dataset.attrId }
+      : { type: kind, id: t.dataset.id };
+    if(mod){ toggleMulti(item); ev.preventDefault(); return; }
+    if(multiList().length > 1 && inMulti(item.type, item.id, item.attrId)){
+      startGroupDrag(ev, item); ev.preventDefault(); return;
+    }
+    if(multiList().length) state.multi = [];
+  }
+
+  /* modalità associazione ternaria */
+  if(state.mode === 'ternary'){
+    if(type === 'entity-body' || type === 'entity-label'){
+      if(state.pendingTernary) addTernaryPart(state.pendingTernary.id, t.dataset.id);
+    }else if(!state.pendingTernary && !type){
+      const p = toWorld(ev); createTernaryAt(p.x, p.y);
+    }
+    ev.preventDefault();
+    return;
+  }
 
   /* modalità generalizzazione */
   if(state.mode === 'generalization'){
@@ -2016,7 +2501,7 @@ function onPointerDown(ev){
     if(!e) return;
     state.selection = { type:'entity', id:e.id };
     const p = toWorld(ev);
-    drag = { type:'entity', id:e.id, offX:p.x-e.x, offY:p.y-e.y, moved:false,
+    drag = { type:'entity', id:e.id, base:snapshotBase('entity', e), offX:p.x-e.x, offY:p.y-e.y, moved:false,
              startX:ev.clientX, startY:ev.clientY };
     svg.setPointerCapture?.(ev.pointerId);
     renderAll();
@@ -2043,7 +2528,7 @@ function onPointerDown(ev){
     state.selection = { type:'assoc', id:a.id };
     const c = assocCenter(a);
     const p = toWorld(ev);
-    drag = { type:'assoc', id:a.id, offX:p.x-c.x, offY:p.y-c.y, moved:false,
+    drag = { type:'assoc', id:a.id, base:snapshotBase('assoc', a), offX:p.x-c.x, offY:p.y-c.y, moved:false,
              startX:ev.clientX, startY:ev.clientY };
     svg.setPointerCapture?.(ev.pointerId);
     renderAll();
@@ -2059,7 +2544,7 @@ function onPointerDown(ev){
     const info = generalizationHub(g);
     if(info && type === 'gen-body'){
       const p = toWorld(ev);
-      drag = { type:'gen', id:g.id, offX:p.x-info.x, offY:p.y-info.y, moved:false,
+      drag = { type:'gen', id:g.id, base:snapshotBase('gen', g), offX:p.x-info.x, offY:p.y-info.y, moved:false,
                startX:ev.clientX, startY:ev.clientY };
       svg.setPointerCapture?.(ev.pointerId);
     }
@@ -2082,13 +2567,21 @@ function onPointerDown(ev){
     return;
   }
 
-  state.selection = null;
+  if(ev.button === 1 || ev.altKey){
+    state.selection = null; state.multi = []; renderAll();
+    pan = { sx:ev.clientX, sy:ev.clientY, vx:state.view.x, vy:state.view.y };
+    svg.setPointerCapture?.(ev.pointerId);
+    ev.preventDefault();
+    return;
+  }
+  marquee = { sx:ev.clientX, sy:ev.clientY, on:false, base: mod ? multiList().slice() : [] };
+  if(!mod){ state.selection = null; state.multi = []; }
   renderAll();
-  pan = { sx:ev.clientX, sy:ev.clientY, vx:state.view.x, vy:state.view.y };
   svg.setPointerCapture?.(ev.pointerId);
 }
 
 function onPointerMove(ev){
+  if(marquee){ updateMarquee(ev); return; }
   if(drag){
     const ddx = ev.clientX - (drag.startX || ev.clientX);
     const ddy = ev.clientY - (drag.startY || ev.clientY);
@@ -2145,38 +2638,41 @@ function onPointerMove(ev){
       return;
     }
 
+    if(drag.type === 'group'){
+      if(!drag.moved && Math.hypot(ddx, ddy) < DRAG_THRESHOLD) return;
+      const p = toWorld(ev);
+      drag.moved = true;
+      moveGroup(drag.items, p.x - drag.wx0, p.y - drag.wy0, !(ev.altKey || ev.ctrlKey));
+      renderCanvas(); updateMultiToolbar();
+      return;
+    }
     if(drag.type === 'entity'){
       if(!drag.moved && Math.hypot(ddx, ddy) < DRAG_THRESHOLD) return;
       const e = getEntity(drag.id);
       if(!e) return;
       const p = toWorld(ev);
-      e.x = Math.round(p.x - drag.offX);
-      e.y = Math.round(p.y - drag.offY);
       drag.moved = true;
+      moveGroup([drag.base], (p.x - drag.offX) - drag.base.x, (p.y - drag.offY) - drag.base.y, !(ev.altKey || ev.ctrlKey));
       renderCanvas(); updateSelToolbar(); updateAttrToolbar();
       return;
     }
-
     if(drag.type === 'assoc'){
       if(!drag.moved && Math.hypot(ddx, ddy) < DRAG_THRESHOLD) return;
       const a = getAssoc(drag.id);
       if(!a) return;
       const p = toWorld(ev);
-      a.x = Math.round(p.x - drag.offX);
-      a.y = Math.round(p.y - drag.offY);
       drag.moved = true;
+      moveGroup([drag.base], (p.x - drag.offX) - drag.base.x, (p.y - drag.offY) - drag.base.y, !(ev.altKey || ev.ctrlKey));
       renderCanvas(); updateSelToolbar(); updateAttrToolbar();
       return;
     }
-
     if(drag.type === 'gen'){
       if(!drag.moved && Math.hypot(ddx, ddy) < DRAG_THRESHOLD) return;
       const g = getGeneralization(drag.id);
       if(!g) return;
       const p = toWorld(ev);
-      g.x = Math.round(p.x - drag.offX);
-      g.y = Math.round(p.y - drag.offY);
       drag.moved = true;
+      moveGroup([drag.base], (p.x - drag.offX) - drag.base.x, (p.y - drag.offY) - drag.base.y, false);
       renderCanvas(); updateSelToolbar();
       return;
     }
@@ -2192,9 +2688,14 @@ function onPointerMove(ev){
 }
 
 function onPointerUp(ev){
+  if(marquee) finishMarquee(ev);
   if(drag){
+    if(drag.type === 'group' && !drag.moved && drag.clickItem){
+      state.multi = []; state.selection = { ...drag.clickItem }; renderAll();
+    }
     if(drag.moved) pushEdit();
     drag = null;
+    setGuides([]);
     persist();
   }
   if(pan){ pan = null; persist(); }
@@ -2217,6 +2718,7 @@ svg.addEventListener('contextmenu', ev => {
   const card = ev.target.closest?.('[data-type="card"]');
   if(card){
     const a = getAssoc(card.dataset.aid);
+    if(a && a.ternary){ ev.preventDefault(); openCardPopover(card, a, card.dataset.side); return; }
     if(a){
       ev.preventDefault();
       openContextMenu(ev.clientX, ev.clientY, [
@@ -2443,6 +2945,27 @@ function convertToRelational(){
       for(const at of assocAttrs) ensureUniqueColumn(host, at.name, at.type || 'VARCHAR(255)', false, false, true);
       notes.push(`1:1 ${a.name}: FK in ${host.name}.`);
     }
+  }
+
+  // Associazioni ternarie → relazione associativa autonoma con PK composta
+  for(const a of state.associations){
+    if(!a.ternary) continue;
+    const partsT = (a.parts || []).map(p => ({ p, tbl: tables.find(t => t.entityId === p.entityId) })).filter(x => x.tbl);
+    if(partsT.length < 2) continue;
+    const tblName = normalizeTableName(a.tableName || pluralize(a.name));
+    const newTable = { name: tblName, entityId: null, sourceType:'assoc', sourceId:a.id, columns:[], pkNames:[] };
+    for(const { tbl } of partsT){
+      const fkCols = [];
+      for(const pk of tbl.columns.filter(c => c.pk)){
+        const colName = ensureUniqueColumn(newTable, pk.name, pk.type, true, true, false);
+        newTable.pkNames.push(colName);
+        fkCols.push({ name: colName, refCol: pk.name });
+      }
+      if(fkCols.length) fks.push({ table: tblName, columns: fkCols.map(f => f.name), refTable: tbl.name, refColumns: fkCols.map(f => f.refCol) });
+    }
+    for(const at of (a.attrs || [])) ensureUniqueColumn(newTable, at.name, at.type || 'VARCHAR(255)', false, false, true);
+    tables.push(newTable);
+    notes.push(`Associazione ternaria ${a.name}: relazione ${tblName} con PK composta verso ${partsT.map(x => x.tbl.name).join(', ')}.`);
   }
 
   // Entità associative con connessioni → tabella di giunzione
@@ -2808,6 +3331,13 @@ function validate(){
     }
   }
   for(const a of state.associations){
+    if(a.ternary){
+      if((a.parts || []).length < 3) issues.push({ level:'err', msg:`Associazione ternaria “${a.name}”: ${(a.parts||[]).length} partecipanti (minimo 3).` });
+      for(const p of a.parts || []) if(!/^(\d+\.\.(\d+|[NM])|[NM])$/i.test(p.card||'')){
+        issues.push({ level:'err', msg:`Cardinalità non valida in “${a.name}”.` });
+      }
+      continue;
+    }
     if(!/^(\d+\.\.(\d+|[NM])|[NM])$/i.test(a.fromCard||'') ||
        !/^(\d+\.\.(\d+|[NM])|[NM])$/i.test(a.toCard||'')){
       issues.push({ level:'err', msg:`Cardinalità non valida in “${a.name}”.` });
@@ -3096,10 +3626,11 @@ window.addEventListener('keydown', ev => {
   const ctrl = ev.ctrlKey || ev.metaKey;
 
   if(ev.key === 'Delete' || ev.key === 'Backspace'){
-    if(state.selection){ deleteSelection(); ev.preventDefault(); }
+    if(state.selection || multiList().length > 1){ deleteSelectionAll(); ev.preventDefault(); }
     return;
   }
   if(ev.key === 'Escape'){
+    if(state.mode === 'ternary'){ cancelTernary(); ev.preventDefault(); return; }
     if(state.mode === 'generalization'){
       state.pendingGeneralization = { parentId: null, childIds: [] };
       setMode('select');
@@ -3107,12 +3638,13 @@ window.addEventListener('keydown', ev => {
     }
     setMode('select');
     state.pendingAssoc = { fromId: null, fromType: null };
-    state.selection = null;
+    state.selection = null; state.multi = [];
     closeAllFloating();
     renderAll(); updateHint();
     return;
   }
   if(ev.key === 'Enter'){
+    if(state.mode === 'ternary'){ confirmTernary(); ev.preventDefault(); return; }
     if(state.mode === 'generalization'){
       const pg = state.pendingGeneralization;
       if(pg.parentId && pg.childIds.length >= 1){
@@ -3161,7 +3693,7 @@ window.addEventListener('keydown', ev => {
   if(ctrl && ev.key.toLowerCase() === 'c'){ copySelected(); ev.preventDefault(); return; }
   if(ctrl && ev.key.toLowerCase() === 'v'){ pasteClipboard(); ev.preventDefault(); return; }
   if(ctrl && ev.key.toLowerCase() === 'x'){ cutSelected(); ev.preventDefault(); return; }
-  if(ctrl && ev.key.toLowerCase() === 'd'){ duplicateSelection(); ev.preventDefault(); return; }
+  if(ctrl && ev.key.toLowerCase() === 'd'){ duplicateSelectionAll(); ev.preventDefault(); return; }
   if(ctrl && ev.key.toLowerCase() === 's'){ flushPersist(); ev.preventDefault(); return; }
 
   if(state.selection && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(ev.key)){
@@ -3600,6 +4132,8 @@ if(sysDark && sysDark.addEventListener){
   sysDark.addEventListener('change', () => { if(currentMode() === 'system') applyThemeMode('system', false); });
 }
 applyThemeMode(currentMode(), false);
+
+$('#toolTernary').addEventListener('click', () => setMode('ternary'));
 
 lockEditor(); // stato iniziale: overlay visibile, nessun dato caricato
 </script>
