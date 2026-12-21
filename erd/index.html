@@ -460,7 +460,7 @@
 <main>
   <aside id="toolbar" aria-label="Strumenti">
     <div class="tool-group" role="group" aria-label="Selezione">
-      <button id="toolSelect" class="active" title="Seleziona (V)"><span class="tool-icon">↖</span>Seleziona</button>
+      <button id="toolSelect" aria-pressed="false" title="Selezione: clic per attivare/disattivare (V)"><span class="tool-icon">↖</span>Seleziona</button>
     </div>
     <div class="tool-group" role="group" aria-label="Entità">
       <button id="toolEntity" title="Entità (rettangolo)"><span class="tool-icon">▭</span>Entità</button>
@@ -543,7 +543,7 @@
    ============================================================ */
 const state = {
   entities: [], associations: [], generalizations: [], nextId: 1,
-  selection: null, mode: 'select', view: { x: 40, y: 40, k: 1 },
+  selection: null, mode: 'idle', view: { x: 40, y: 40, k: 1 },
   pendingAssoc: { fromId: null, fromType: null },
   pendingGeneralization: { parentId: null, childIds: [] },
   logicalModel: null
@@ -634,14 +634,17 @@ function assocGeom(a){
   const halfH = 22;
   return { from, to, c, halfW, halfH };
 }
-function cardPoint(start, end, center){
+function cardPoint(start, end, center, label){
   const dx = end.x - start.x, dy = end.y - start.y;
   const len = Math.hypot(dx, dy) || 1;
   let nx = -dy/len, ny = dx/len;
   const ox = start.x - center.x, oy = start.y - center.y;
   if(nx*ox + ny*oy < 0){ nx = -nx; ny = -ny; }
+  // distanza = semi-ingombro del testo proiettato sulla normale + margine
+  const tw = String(label || '(0..N)').length * 6.6 + 4, th = 12;
+  const d = Math.abs(nx) * tw/2 + Math.abs(ny) * th/2 + 4;
   const t = 0.25;
-  return { x: start.x + dx*t + nx*12, y: start.y + dy*t + ny*12 };
+  return { x: start.x + dx*t + nx*d, y: start.y + dy*t + ny*d };
 }
 
 /* ============================================================
@@ -1058,8 +1061,8 @@ function renderConnectionsOf(e){
     const p1 = rectBoundaryPoint(ce.x, ce.y, sc.w, sc.h, ct.x, ct.y);
     const dualKey = fkKeys.has(`c:${c.id}|${e.id}`);
     const p2 = rectBoundaryPoint(ct.x, ct.y, st.w, st.h, ce.x, ce.y);
-    const card1 = cardPoint(p1, p2, ce);
-    const card2 = cardPoint(p2, p1, ct);
+    const card1 = cardPoint(p1, p2, ce, `(${c.cardAtSelf})`);
+    const card2 = cardPoint(p2, p1, ct, `(${c.cardAtTarget})`);
     const targetLabel = /[NM]/i.test(c.cardAtTarget) ? 'N' : '1';
     if(dualKey) out += tickTag(p1, p2);
     out += `<g class="conn-group">
@@ -1090,8 +1093,8 @@ function renderAssoc(a){
   const start2 = rectBoundaryPoint(c2.x, c2.y, s2.w, s2.h, c.x, c.y);
   const end2   = diamondBoundaryPoint(c.x, c.y, halfW, halfH, c2.x, c2.y);
 
-  const p1 = cardPoint(start1, end1, c1);
-  const p2 = cardPoint(start2, end2, c2);
+  const p1 = cardPoint(start1, end1, c1, `(${a.fromCard})`);
+  const p2 = cardPoint(start2, end2, c2, `(${a.toCard})`);
 
   let attrs = '';
   (a.attrs || []).forEach(at => {
@@ -1169,28 +1172,35 @@ function renderGeneralization(g){
   const sw = sel ? 2.5 : 1.5;
   const sP = entitySize(parent);
   const pEdge = rectBoundaryPoint(pc.x, pc.y, sP.w, sP.h, hubX, hubY);
+  // asse del triangolo: dal padre verso la base (le figlie)
   const dx = hubX - pEdge.x, dy = hubY - pEdge.y;
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx/len, uy = dy/len;
-  const pxp = -uy, pyp = ux;
-  const triH = 12;
-  // Triangolo invertito: apice verso il padre, base appoggiata sull'hub (verso le figlie)
+  const px = -uy, py = ux;
+  const triH = 12, n = children.length;
+  const bw = n <= 1 ? 10 : Math.max(14, (n - 1) * 16);   // semi-base del triangolo
+  // vertice superiore (padre) e vertici inferiori (base)
   const apX = hubX - ux * triH, apY = hubY - uy * triH;
-  const baseLX = hubX + pxp * triH * 0.7, baseLY = hubY + pyp * triH * 0.7;
-  const baseRX = hubX - pxp * triH * 0.7, baseRY = hubY - pyp * triH * 0.7;
+  const baseLX = hubX + px * bw, baseLY = hubY + py * bw;
+  const baseRX = hubX - px * bw, baseRY = hubY - py * bw;
 
-  let out = '';
-  out += `<line x1="${pEdge.x}" y1="${pEdge.y}" x2="${apX}" y2="${apY}"
+  let out = `<line x1="${pEdge.x}" y1="${pEdge.y}" x2="${apX}" y2="${apY}"
     stroke="${stroke}" stroke-width="${sw}" pointer-events="none"/>`;
 
-  for(const child of children){
-    const cc = entityCenter(child);
-    const sC = entitySize(child);
-    const cEdge = rectBoundaryPoint(cc.x, cc.y, sC.w, sC.h, hubX, hubY);
-    if(fkKeys.has(`g:${g.id}|${child.id}`)) out += tickTag(cEdge, { x:hubX, y:hubY });
-    out += `<line x1="${hubX}" y1="${hubY}" x2="${cEdge.x}" y2="${cEdge.y}"
+  // figlie ordinate lungo la base: nessun incrocio tra i collegamenti
+  const ordered = children.map(ch => {
+    const cc = entityCenter(ch);
+    return { ch, cc, s: (cc.x - hubX) * px + (cc.y - hubY) * py };
+  }).sort((p, q) => p.s - q.s);
+  ordered.forEach(({ ch, cc }, i) => {
+    const t = n <= 1 ? 0 : -bw + 2 * bw * i / (n - 1);     // distribuzione uniforme sulla base
+    const bp = { x: hubX + px * t, y: hubY + py * t };
+    const sC = entitySize(ch);
+    const cEdge = rectBoundaryPoint(cc.x, cc.y, sC.w, sC.h, bp.x, bp.y);
+    if(fkKeys.has(`g:${g.id}|${ch.id}`)) out += tickTag(cEdge, bp);
+    out += `<line x1="${bp.x}" y1="${bp.y}" x2="${cEdge.x}" y2="${cEdge.y}"
       stroke="${stroke}" stroke-width="${sw}" pointer-events="none"/>`;
-  }
+  });
 
   out += `<polygon points="${apX},${apY} ${baseLX},${baseLY} ${baseRX},${baseRY}"
     fill="#fff" stroke="${stroke}" stroke-width="${sw}"
@@ -1198,7 +1208,8 @@ function renderGeneralization(g){
 
   const tLabel = g.type === 'total' ? 'T' : 'P';
   const oLabel = g.overlap === 'exclusive' ? 'E' : 'S';
-  out += `<text x="${hubX}" y="${hubY + triH + 16}" text-anchor="middle"
+  const lx = apX + px * 30, ly = apY + py * 30 + 4;   // etichetta accanto al vertice, senza toccare le linee
+  out += `<text x="${lx}" y="${ly}" text-anchor="middle"
     fill="${sel ? '#0969da' : '#57606a'}" font-size="10" font-family="ui-monospace,monospace"
     class="editable-text" data-type="gen-label" data-id="${g.id}">(${tLabel}, ${oLabel})</text>`;
 
@@ -1442,6 +1453,7 @@ function setMode(m){
   const map = { select:'#toolSelect', assoc:'#toolAssoc', entity:'#toolEntity',
                 assocEntity:'#toolAssocEntity', generalization:'#toolGeneralization', ternary:'#toolTernary' };
   if(map[m]) $(map[m]).classList.add('active');
+  $('#toolSelect').setAttribute('aria-pressed', String(m === 'select'));
   updateHint();
   renderCanvas();
 }
@@ -1799,7 +1811,7 @@ function createEntityAt(wx, wy){
   const e = { id: uid('e'), name: 'ENTITA', x: Math.round(wx - 60), y: Math.round(wy - 22), attrs: [] };
   state.entities.push(e);
   state.selection = { type:'entity', id:e.id };
-  setMode('select');
+  setMode('idle');
   renderAll(); persist();
   const el = world.querySelector(`[data-type="entity-label"][data-id="${e.id}"]`);
   if(el) startLabelEdit(el, e.name, v => { pushEdit(); e.name = v; renderAll(); persist(); });
@@ -1812,7 +1824,7 @@ function createAssocEntityAt(wx, wy){
   };
   state.entities.push(e);
   state.selection = { type:'entity', id:e.id };
-  setMode('select');
+  setMode('idle');
   renderAll(); persist();
   const el = world.querySelector(`[data-type="entity-label"][data-id="${e.id}"]`);
   if(el) startLabelEdit(el, e.name, v => { pushEdit(); e.name = v; renderAll(); persist(); });
@@ -1832,10 +1844,10 @@ function createAssoc(fromId, toId){
     x: cx, y: cy, attrs: [], routeStyle: 'direct'
   };
   state.associations.push(a);
-  state.mode = 'select';
+  state.mode = 'idle';
   state.pendingAssoc = { fromId: null, fromType: null };
   state.selection = { type:'assoc', id:a.id };
-  setMode('select');
+  setMode('idle');
   renderAll(); persist();
   const el = world.querySelector(`[data-type="assoc-label"][data-id="${a.id}"]`);
   if(el) startLabelEdit(el, a.name, v => { pushEdit(); a.name = v; renderAll(); persist(); });
@@ -2166,11 +2178,7 @@ function updateMultiToolbar(){
   const B = (act, icon, tip, cls = '') => `<button data-act="${act}" class="${cls}" data-tip="${tip}" aria-label="${tip}">${icon}</button>`;
   const SEP = '<span class="sep"></span>';
   multiToolbar.innerHTML =
-    B('dupAll', '⧉', 'Duplica selezione') + B('delAll', '🗑', 'Elimina selezione', 'danger') + SEP +
-    B('alL', '⇤', 'Allinea a sinistra') + B('alR', '⇥', 'Allinea a destra') +
-    B('alT', '⤒', 'Allinea in alto') + B('alB', '⤓', 'Allinea in basso') + SEP +
-    B('alHC', '⇹', 'Allinea al centro orizzontale') + B('alVC', '⇳', 'Allinea al centro verticale') + SEP +
-    B('distH', '⇔', 'Distribuisci orizzontalmente') + B('distV', '⇕', 'Distribuisci verticalmente');
+    B('dupAll', '⧉', 'Duplica selezione') + SEP + B('delAll', '🗑', 'Elimina selezione', 'danger');
   const bs = items.map(snapshotItem).filter(Boolean).map(i => boxOfItem(i, 0, 0));
   if(!bs.length){ multiToolbar.style.display = 'none'; return; }
   const U = unionBox(bs);
@@ -2230,11 +2238,11 @@ function startAddPart(a){
 function confirmTernary(){
   const tp = state.pendingTernary;
   const a = tp && getAssoc(tp.id);
-  if(!a){ state.pendingTernary = null; setMode('select'); return; }
+  if(!a){ state.pendingTernary = null; setMode('idle'); return; }
   if(a.parts.length < 3){ hint.textContent = `Servono almeno 3 entità (ora ${a.parts.length}). Clicca un’altra entità.`; return; }
   state.pendingTernary = null;
   state.selection = { type:'assoc', id:a.id };
-  setMode('select');
+  setMode('idle');
   renderAll(); persist();
 }
 function cancelTernary(){
@@ -2248,7 +2256,7 @@ function cancelTernary(){
     }
   }
   state.pendingTernary = null;
-  setMode('select');
+  setMode('idle');
   renderAll(); persist();
 }
 function removeParticipant(a, idx){
@@ -2277,7 +2285,7 @@ function renderTernary(a){
     const c1 = entityCenter(e), s1 = entitySize(e);
     const start = rectBoundaryPoint(c1.x, c1.y, s1.w, s1.h, c.x, c.y);
     const end = diamondBoundaryPoint(c.x, c.y, halfW, halfH, c1.x, c1.y);
-    const lp = cardPoint(start, end, c1);
+    const lp = cardPoint(start, end, c1, `(${p.card})`);
     lines += `<line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" stroke="#1f2328" stroke-width="1.5" pointer-events="none"/>`;
     lines += tickTag(start, end);
     cards += `<text x="${lp.x}" y="${lp.y+4}" text-anchor="middle" fill="#0969da" font-size="11" font-family="ui-monospace,monospace" class="card-text" data-type="card" data-aid="${a.id}" data-side="p${i}">(${esc(p.card)})</text>`;
@@ -2389,9 +2397,9 @@ function onPointerDown(ev){
             pushEdit();
             src.connections = src.connections || [];
             src.connections.push({ id: uid('cn'), targetId: hitId, cardAtSelf: '0..N', cardAtTarget: '0..1' });
-            state.mode = 'select';
+            state.mode = 'idle';
             state.pendingAssoc = { fromId: null, fromType: null };
-            setMode('select');
+            setMode('idle');
             renderAll(); persist();
             return;
           }
@@ -2402,9 +2410,9 @@ function onPointerDown(ev){
             pushEdit();
             tgt.connections = tgt.connections || [];
             tgt.connections.push({ id: uid('cn'), targetId: fromId, cardAtSelf: '0..N', cardAtTarget: '0..1' });
-            state.mode = 'select';
+            state.mode = 'idle';
             state.pendingAssoc = { fromId: null, fromType: null };
-            setMode('select');
+            setMode('idle');
             renderAll(); persist();
             return;
           }
@@ -2421,6 +2429,14 @@ function onPointerDown(ev){
       ev.preventDefault();
       return;
     }
+  }
+
+  /* selezione spenta: gli elementi non si spostano, il trascinamento fa pan */
+  if(state.mode !== 'select' && (type === 'entity-body' || type === 'assoc-body' || type === 'gen-body' || type === 'attr-dot')){
+    pan = { sx:ev.clientX, sy:ev.clientY, vx:state.view.x, vy:state.view.y };
+    svg.setPointerCapture?.(ev.pointerId);
+    ev.preventDefault();
+    return;
   }
 
   /* etichetta attributo */
@@ -2567,7 +2583,7 @@ function onPointerDown(ev){
     return;
   }
 
-  if(ev.button === 1 || ev.altKey){
+  if(ev.button === 1 || ev.altKey || !mod || state.mode !== 'select'){
     state.selection = null; state.multi = []; renderAll();
     pan = { sx:ev.clientX, sy:ev.clientY, vx:state.view.x, vy:state.view.y };
     svg.setPointerCapture?.(ev.pointerId);
@@ -3559,7 +3575,7 @@ $('#btnPrint').addEventListener('click', () => {
 /* ============================================================
    TOOLBAR PRINCIPALE
    ============================================================ */
-$('#toolSelect').addEventListener('click', () => setMode('select'));
+$('#toolSelect').addEventListener('click', () => setMode(state.mode === 'select' ? 'idle' : 'select'));
 $('#toolAssoc').addEventListener('click', () => setMode('assoc'));
 $('#toolEntity').addEventListener('click', () => setMode('entity'));
 $('#toolAssocEntity').addEventListener('click', () => setMode('assocEntity'));
@@ -3570,11 +3586,11 @@ $('#btnNew').addEventListener('click', () => {
   if(!confirm('Nuovo progetto?')) return;
   pushEdit();
   state.entities = []; state.associations = []; state.generalizations = []; state.nextId = 1;
-  state.selection = null; state.view = {x:40,y:40,k:1}; state.mode = 'select';
+  state.selection = null; state.view = {x:40,y:40,k:1}; state.mode = 'idle';
   state.pendingAssoc = { fromId: null, fromType: null };
   state.pendingGeneralization = { parentId: null, childIds: [] };
   state.logicalModel = null;
-  setMode('select');
+  setMode('idle');
   renderAll(); persist();
 });
 $('#btnSave').addEventListener('click', () => {
@@ -3609,7 +3625,7 @@ fileInput.addEventListener('change', ev => {
     }
     pushEdit();
     applyPayload(d);
-    setMode('select');
+    setMode('idle');
     renderAll(); persist();
   };
   reader.onerror = () => alert('Impossibile leggere il file.');
@@ -3633,10 +3649,10 @@ window.addEventListener('keydown', ev => {
     if(state.mode === 'ternary'){ cancelTernary(); ev.preventDefault(); return; }
     if(state.mode === 'generalization'){
       state.pendingGeneralization = { parentId: null, childIds: [] };
-      setMode('select');
+      setMode('idle');
       return;
     }
-    setMode('select');
+    setMode('idle');
     state.pendingAssoc = { fromId: null, fromType: null };
     state.selection = null; state.multi = [];
     closeAllFloating();
@@ -3654,7 +3670,7 @@ window.addEventListener('keydown', ev => {
           type: 'partial', overlap: 'exclusive'
         });
         state.pendingGeneralization = { parentId: null, childIds: [] };
-        setMode('select');
+        setMode('idle');
         renderAll(); persist();
       }
       ev.preventDefault();
