@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Organizzatore – Babbo Natale Segreto</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:40px 14px;font:400 1rem/1.5 system-ui,sans-serif;color:#1b2547;background:#0f1f45}
+main{width:min(100%,560px);margin:0 auto;background:#f5f8ff;border-radius:14px;padding:28px 24px}
+h1{margin:0 0 14px;font-size:1.6rem;color:#cf1f3a}
+label{display:block;font-weight:600;margin-bottom:14px}
+input{display:block;width:100%;margin-top:4px;padding:11px;font:inherit;background:#fff;border:2px solid #c3d0ea;border-radius:10px}
+button{width:100%;padding:13px;border:0;border-radius:99px;font:inherit;font-weight:700;color:#fff;background:#11634c;cursor:pointer}
+button:disabled{background:#8a93ab;cursor:not-allowed}
+button.link{width:auto;margin-top:18px;padding:4px;color:#11634c;background:none;text-decoration:underline}
+code{display:block;padding:10px;background:#e1e9f8;border-radius:8px;overflow-wrap:anywhere;user-select:all}
+#msg{white-space:pre-line;font-weight:600;color:#b3142d}
+#msg.ok{color:#11634c}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Pagina dell'organizzatore</h1>
+
+  <form id="login" hidden>
+    <label>Email<input id="email" type="email" autocomplete="email" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button id="loginBtn">Accedi</button>
+  </form>
+
+  <section id="denied" hidden>
+    <p>Questo account non è ancora l'organizzatore. Copia questo codice in <b>firestore.rules</b>, al posto di INCOLLA_QUI_IL_TUO_UID, pubblica le regole e ricarica la pagina.</p>
+    <code id="uid"></code>
+  </section>
+
+  <form id="upload" hidden>
+    <label>File partecipanti.csv<input id="file" type="file" accept=".csv,text/csv" required></label>
+    <p id="summary"></p>
+    <button id="drawBtn" disabled>Crea abbinamenti</button>
+  </form>
+
+  <p id="msg" role="status">Caricamento…</p>
+  <button class="link" id="logout" hidden>Esci</button>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const say = (text, ok = false) => { $('msg').textContent = text; $('msg').classList.toggle('ok', ok); };
+const only = id => ['login', 'denied', 'upload'].forEach(v => $(v).hidden = v !== id);
+
+/* ---------- sorteggio (stessa logica di estrazione.js) ---------- */
+function randomInt(max) {
+  const limit = Math.floor(2 ** 32 / max) * max, n = new Uint32Array(1);
+  do crypto.getRandomValues(n); while (n[0] >= limit);
+  return n[0] % max;
+}
+function shuffle(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+// Un unico giro casuale in cui M e F si alternano il più possibile:
+// ognuno regala a chi lo segue, quindi nessuno pesca sé stesso.
+function abbina(people) {
+  let few = shuffle(people.filter(p => p.sesso === 'M'));
+  let many = shuffle(people.filter(p => p.sesso === 'F'));
+  if (few.length > many.length) [few, many] = [many, few];
+  let ring = many;
+  if (few.length) {
+    const blocks = few.map((p, i) => [p, many[i]]);
+    many.slice(few.length).forEach(p => blocks[randomInt(blocks.length)].push(p));
+    ring = blocks.flat();
+  }
+  return ring.map((giver, i) => [giver, ring[(i + 1) % ring.length]]);
+}
+
+/* ---------- lista ---------- */
+// Deve produrre lo stesso formato di normalizePhone in index.html
+function normalizePhone(text) {
+  let d = (text || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 10) d = '39' + d;
+  return d.length >= 11 && d.length <= 15 ? '+' + d : null;
+}
+function leggiLista(text) {
+  const errors = [], phones = new Map(), people = [];
+  text.replace(/^\uFEFF/, '').split(/\r?\n/).forEach((row, i) => {
+    if (!i || !row.trim()) return;
+    const [nome, cognome = '', telefono, sesso = ''] = row.split(/[,;]/).map(s => s.trim().replace(/^"|"$/g, ''));
+    const phone = normalizePhone(telefono), s = sesso.toUpperCase();
+    const full = (nome + ' ' + cognome).trim();
+    if (!nome || !phone || !['M', 'F'].includes(s)) return errors.push('Riga ' + (i + 1) + ' non valida: ' + row);
+    if (phones.has(phone)) return errors.push('Riga ' + (i + 1) + ': ' + full + ' ha lo stesso numero di ' + phones.get(phone));
+    phones.set(phone, full);
+    people.push({ id: 'p' + String(people.length + 1).padStart(2, '0'), nome, cognome, name: full, phone, sesso: s });
+  });
+  if (!errors.length && people.length < 2) errors.push('Servono almeno due persone.');
+  if (people.length > 160) errors.push('Troppe persone: il massimo è 160.');
+  return { people, errors };
+}
+
+/* ---------- Firebase ---------- */
+let people = [];
+if (!window.firebase) say('Non riesco a collegarmi. Controlla la connessione e ricarica la pagina.');
+else start();
+
+function start() {
+  firebase.initializeApp({
+    apiKey: "AIzaSyBWAP8c9KtzHMOzlDcvDrRLIUml4BxLRPE",
+    authDomain: "secretsanta0819.firebaseapp.com",
+    projectId: "secretsanta0819",
+    appId: "1:791143893175:web:5fd0382424381224cee532"
+  });
+  const auth = firebase.auth(), db = firebase.firestore();
+
+  $('login').onsubmit = async e => {
+    e.preventDefault();
+    $('loginBtn').disabled = true;
+    say('');
+    try { await auth.signInWithEmailAndPassword($('email').value.trim(), $('password').value); }
+    catch (err) {
+      say(err.code === 'auth/operation-not-allowed' ? 'Attiva Email/password in Firebase → Authentication.'
+        : ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(err.code) ? 'Email o password errate.'
+        : 'Accesso non riuscito (' + (err.code || err.message) + ').');
+    }
+    $('loginBtn').disabled = false;
+  };
+  $('logout').onclick = () => auth.signOut();
+
+  auth.onAuthStateChanged(async user => {
+    $('logout').hidden = !user;
+    $('login').reset(); $('upload').reset();
+    people = []; $('summary').textContent = ''; $('drawBtn').disabled = true;
+    if (!user) { only('login'); return say(''); }
+    only(null); say('Controllo…');
+    try {
+      // Solo l'organizzatore può elencare gli inviti: serve anche a riconoscerlo
+      const invites = await db.collection('invites').limit(1).get({ source: 'server' });
+      const pool = await db.collection('pool').get({ source: 'server' });
+      if (!invites.empty || !pool.empty) return say('Nel database ci sono già ' + pool.size + ' persone: non serve rifare nulla.', true);
+      only('upload'); say('');
+    } catch (err) {
+      if (err.code !== 'permission-denied') return say('Errore: ' + (err.code || err.message));
+      $('uid').textContent = user.uid;
+      only('denied'); say('');
+    }
+  });
+
+  $('file').onchange = async () => {
+    people = []; $('drawBtn').disabled = true; $('summary').textContent = ''; say('');
+    const file = $('file').files[0];
+    if (!file) return;
+    const list = leggiLista(await file.text());
+    if (list.errors.length) return say('Correggi il file e sceglilo di nuovo:\n' + list.errors.join('\n'));
+    people = list.people;
+    $('summary').textContent = people.length + ' persone, nessun errore. Il sorteggio si fa una volta sola.';
+    $('drawBtn').disabled = false;
+  };
+
+  $('upload').onsubmit = async e => {
+    e.preventDefault();
+    if (!people.length) return;
+    $('drawBtn').disabled = $('file').disabled = true;
+    say('Sorteggio in corso…', true);
+    try {
+      // Un solo blocco: o si salva tutto o niente. Le regole vietano di sovrascrivere.
+      const batch = db.batch();
+      for (const [giver, receiver] of abbina(people)) {
+        batch.set(db.doc('pool/' + giver.id), { nome: giver.nome, cognome: giver.cognome, name: giver.name });
+        batch.set(db.doc('invites/' + giver.phone), { poolId: giver.id });
+        batch.set(db.doc('matches/' + giver.id), { receiverName: receiver.name });
+      }
+      await batch.commit();
+      only(null);
+      say('Fatto: ' + people.length + ' persone abbinate. Ora puoi mandare il link del sito.', true);
+    } catch (err) {
+      say(err.code === 'permission-denied'
+        ? 'Firebase ha rifiutato: nel database ci sono già dei dati, oppure le regole non sono aggiornate.'
+        : 'Non salvato (' + (err.code || err.message) + '). Ricarica la pagina e riprova.');
+      $('drawBtn').disabled = false;
+    }
+    $('file').disabled = false;
+  };
+}
+</script>
+</body>
+</html>
